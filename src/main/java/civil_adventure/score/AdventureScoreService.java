@@ -375,11 +375,31 @@ public class AdventureScoreService {
 
     private void rebuildClusters(ServerLevel level) {
         ResourceLocation dim = level.dimension().location();
-        var rawMap = chunkScores.get(dim);
-        if (rawMap == null || rawMap.isEmpty()) {
+        var rawMap = chunkScores.computeIfAbsent(dim, k -> new ConcurrentHashMap<>());
+        var customTowns = civil_adventure.siege.CustomTerritoryStorage.get(level).getAll();
+
+        if (rawMap.isEmpty() && customTowns.isEmpty()) {
             getClusterManager(dim).clear();
             syncToPlayers(level);
             return;
+        }
+
+        // 确保所有自定义脱离结构城镇覆盖的区块均被注入候选集
+        int factionCount = FactionRegistry.getFactionCount();
+        for (civil_adventure.siege.CustomTerritoryRecord rec : customTowns) {
+            int centerCx = rec.center().getX() >> 4;
+            int centerCz = rec.center().getZ() >> 4;
+            int r = rec.radiusChunks();
+            for (int dx = -r; dx <= r; dx++) {
+                for (int dz = -r; dz <= r; dz++) {
+                    if (dx * dx + dz * dz <= r * r) {
+                        int cx = centerCx + dx;
+                        int cz = centerCz + dz;
+                        long key = ChunkCoordPacker.pack(cx, cz);
+                        rawMap.computeIfAbsent(key, k -> new float[factionCount]);
+                    }
+                }
+            }
         }
 
         var suppMap = chunkSuppression.get(dim);
@@ -393,7 +413,7 @@ public class AdventureScoreService {
             int cx = ChunkCoordPacker.unpackCx(key);
             int cz = ChunkCoordPacker.unpackCz(key);
 
-            float[] eff = new float[raw.length];
+            float[] eff = new float[Math.max(raw.length, factionCount)];
             for (int i = 0; i < raw.length; i++) {
                 float s = raw[i] - ((supp != null && i < supp.length) ? supp[i] : 0.0f);
                 eff[i] = Math.max(0.0f, s);

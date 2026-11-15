@@ -85,9 +85,10 @@ public class CustomTerritoryStorage extends SavedData {
         for (CustomTerritoryRecord rec : territoriesById.values()) {
             int centerCx = rec.center().getX() >> 4;
             int centerCz = rec.center().getZ() >> 4;
-            int dx = Math.abs(cx - centerCx);
-            int dz = Math.abs(cz - centerCz);
-            if (dx <= rec.radiusChunks() && dz <= rec.radiusChunks()) {
+            int dx = cx - centerCx;
+            int dz = cz - centerCz;
+            int r = rec.radiusChunks();
+            if (dx * dx + dz * dz <= r * r) {
                 list.add(rec);
             }
         }
