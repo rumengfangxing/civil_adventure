@@ -187,6 +187,33 @@ public class FederationStorage extends SavedData {
     }
 
     /**
+     * 判断指定维度与坐标是否处于某一联邦领地或其影响力辐射范围内。
+     * 用于仅在联邦处豁免城镇中心间距限制。
+     */
+    public boolean isAtFederation(String dimStr, int x, int z) {
+        if (dimStr == null) return false;
+        for (TownHallRecord town : townsById.values()) {
+            if (!town.isIncorporated()) continue;
+            if (town.getFederationId() == null) continue;
+            if (!town.getDimension().location().toString().equals(dimStr)) continue;
+
+            FederationRecord fed = federationsById.get(town.getFederationId());
+            if (fed == null) continue;
+
+            // 联邦影响力辐射范围 (至少 11 区块，以确保覆盖 Civillis 的 11 区块间距冲突区)
+            int radiusChunks = Math.max(11, fed.calculateInfluenceRadiusChunks(this));
+            double radiusBlocks = radiusChunks * 16.0;
+
+            double dx = x - town.getPos().getX();
+            double dz = z - town.getPos().getZ();
+            if (dx * dx + dz * dz <= radiusBlocks * radiusBlocks) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * 获取指定城镇生效的所有增益 ID（若加入联邦，则自动汇总联邦内全部子城镇的增益）
      */
     public Set<String> getMergedBuffOffersForTown(UUID townId) {

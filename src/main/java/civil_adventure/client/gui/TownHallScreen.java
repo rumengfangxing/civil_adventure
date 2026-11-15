@@ -248,14 +248,14 @@ public class TownHallScreen extends AbstractContainerScreen<TownHallMenu> {
                 graphics.drawString(this.font, "§e联邦特性预览：", 14, 120, 0xFFFF55);
                 graphics.drawString(this.font, "§b✦ 联邦影响力由所有子城镇的【文明分】与【总声望】共同驱动。", 14, 138, 0x55FFFF);
                 graphics.drawString(this.font, "§d✦ 联邦网络将全域汇聚并共享所有子城镇的 Civillis 讲台增益！", 14, 153, 0xFFAAFF);
-                graphics.drawString(this.font, "§a✦ 支持多城镇近距离密集共存，豁免 11 区块间距限制。", 14, 168, 0x55FF55);
+                graphics.drawString(this.font, "§a✦ 仅在联邦处豁免 11 区块间距，允许多城密集共存。", 14, 168, 0x55FF55);
             } else if (!state.inFederation) {
                 graphics.drawString(this.font, "§7当前城镇尚未加入任何联邦网络。", 14, 38, 0xAAAAAA);
                 graphics.drawString(this.font, "§e创立联邦后，可容纳多座子城镇共存互联！", 14, 88, 0xFFFF55);
                 graphics.drawString(this.font, "§b✦ 联邦去等级化：影响力由下辖城镇【文明分】与【声望】驱动。", 14, 108, 0x55FFFF);
                 graphics.drawString(this.font, "§d✦ 联邦增益池共享：汇集各子城镇所有已激活的讲台 Buff。", 14, 125, 0xFFAAFF);
                 graphics.drawString(this.font, "§f✦ 跨城跳转监管：在联邦面板一键视察并治理子城镇。", 14, 142, 0xFFFFFF);
-                graphics.drawString(this.font, "§a✦ 密集共存：已豁免 11 区块硬性间距限制。", 14, 159, 0x55FF55);
+                graphics.drawString(this.font, "§a✦ 密集共存：仅在联邦处豁免 11 区块硬性间距限制。", 14, 159, 0x55FF55);
             } else {
                 graphics.drawString(this.font, "§6🌐 联邦名称: §f" + state.federationName, 14, 34, 0xFFAA00);
                 graphics.drawString(this.font, "§7盟主领袖: §b" + state.leaderName + " §7| 成员城镇: §e" + state.subTowns.size() + " 座", 14, 46, 0xAAAAAA);
