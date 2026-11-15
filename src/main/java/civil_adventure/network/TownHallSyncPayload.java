@@ -9,11 +9,24 @@ import java.util.UUID;
 
 /**
  * 市政方碑与联邦面板同步数据包 (S2C)：
- * 下发当前查看的城镇信息、联邦状态以及全联邦子城镇列表。
+ * 下发当前查看的城镇信息（含村庄依附状态、基础设施评估、已收编属性、合并讲台增益）、
+ * 联邦影响力与全联邦子城镇列表。
  */
 public class TownHallSyncPayload {
 
-    public record SubTownEntry(UUID id, String name, int level, BlockPos pos, int buffCount, boolean isCurrent) {
+    public record SubTownEntry(
+            UUID id,
+            String name,
+            int level,
+            BlockPos pos,
+            int buffCount,
+            boolean isCurrent,
+            double civilScore,
+            int reputation,
+            boolean incorporated,
+            int villagers,
+            int beds
+    ) {
         public static void write(FriendlyByteBuf buf, SubTownEntry entry) {
             buf.writeUUID(entry.id);
             buf.writeUtf(entry.name);
@@ -21,6 +34,11 @@ public class TownHallSyncPayload {
             buf.writeBlockPos(entry.pos);
             buf.writeInt(entry.buffCount);
             buf.writeBoolean(entry.isCurrent);
+            buf.writeDouble(entry.civilScore);
+            buf.writeInt(entry.reputation);
+            buf.writeBoolean(entry.incorporated);
+            buf.writeInt(entry.villagers);
+            buf.writeInt(entry.beds);
         }
 
         public static SubTownEntry read(FriendlyByteBuf buf) {
@@ -30,7 +48,12 @@ public class TownHallSyncPayload {
                     buf.readInt(),
                     buf.readBlockPos(),
                     buf.readInt(),
-                    buf.readBoolean()
+                    buf.readBoolean(),
+                    buf.readDouble(),
+                    buf.readInt(),
+                    buf.readBoolean(),
+                    buf.readInt(),
+                    buf.readInt()
             );
         }
     }
@@ -43,17 +66,36 @@ public class TownHallSyncPayload {
     public final boolean isRemote;
     public final List<String> activeBuffs;
 
+    // 村庄依附与共存属性
+    public final boolean incorporated;
+    public final int villagers;
+    public final int beds;
+    public final int workstations;
+    public final double civilScore;
+    public final int buyoutPrice;
+    public final int reputation;
+    public final int linkedTcCount;
+
+    // 联邦属性
     public final boolean inFederation;
     public final UUID federationId;
     public final String federationName;
     public final String leaderName;
     public final boolean isLeader;
+    public final double totalCivilScore;
+    public final int totalReputation;
+    public final int influenceRadiusChunks;
     public final List<SubTownEntry> subTowns;
 
-    public TownHallSyncPayload(UUID viewingTownId, String townName, int level, String ownerName,
-                               BlockPos pos, boolean isRemote, List<String> activeBuffs,
-                               boolean inFederation, UUID federationId, String federationName,
-                               String leaderName, boolean isLeader, List<SubTownEntry> subTowns) {
+    public TownHallSyncPayload(
+            UUID viewingTownId, String townName, int level, String ownerName,
+            BlockPos pos, boolean isRemote, List<String> activeBuffs,
+            boolean incorporated, int villagers, int beds, int workstations,
+            double civilScore, int buyoutPrice, int reputation, int linkedTcCount,
+            boolean inFederation, UUID federationId, String federationName,
+            String leaderName, boolean isLeader, double totalCivilScore,
+            int totalReputation, int influenceRadiusChunks, List<SubTownEntry> subTowns
+    ) {
         this.viewingTownId = viewingTownId;
         this.townName = townName;
         this.level = level;
@@ -61,11 +103,22 @@ public class TownHallSyncPayload {
         this.pos = pos;
         this.isRemote = isRemote;
         this.activeBuffs = activeBuffs != null ? activeBuffs : List.of();
+        this.incorporated = incorporated;
+        this.villagers = villagers;
+        this.beds = beds;
+        this.workstations = workstations;
+        this.civilScore = civilScore;
+        this.buyoutPrice = buyoutPrice;
+        this.reputation = reputation;
+        this.linkedTcCount = linkedTcCount;
         this.inFederation = inFederation;
         this.federationId = federationId;
         this.federationName = federationName;
         this.leaderName = leaderName;
         this.isLeader = isLeader;
+        this.totalCivilScore = totalCivilScore;
+        this.totalReputation = totalReputation;
+        this.influenceRadiusChunks = influenceRadiusChunks;
         this.subTowns = subTowns != null ? subTowns : List.of();
     }
 
@@ -82,12 +135,24 @@ public class TownHallSyncPayload {
             buf.writeUtf(b);
         }
 
+        buf.writeBoolean(pkt.incorporated);
+        buf.writeInt(pkt.villagers);
+        buf.writeInt(pkt.beds);
+        buf.writeInt(pkt.workstations);
+        buf.writeDouble(pkt.civilScore);
+        buf.writeInt(pkt.buyoutPrice);
+        buf.writeInt(pkt.reputation);
+        buf.writeInt(pkt.linkedTcCount);
+
         buf.writeBoolean(pkt.inFederation);
         if (pkt.inFederation) {
             buf.writeUUID(pkt.federationId);
             buf.writeUtf(pkt.federationName != null ? pkt.federationName : "");
             buf.writeUtf(pkt.leaderName != null ? pkt.leaderName : "");
             buf.writeBoolean(pkt.isLeader);
+            buf.writeDouble(pkt.totalCivilScore);
+            buf.writeInt(pkt.totalReputation);
+            buf.writeInt(pkt.influenceRadiusChunks);
 
             buf.writeInt(pkt.subTowns.size());
             for (SubTownEntry st : pkt.subTowns) {
@@ -110,11 +175,23 @@ public class TownHallSyncPayload {
             buffs.add(buf.readUtf());
         }
 
+        boolean incorporated = buf.readBoolean();
+        int villagers = buf.readInt();
+        int beds = buf.readInt();
+        int workstations = buf.readInt();
+        double civilScore = buf.readDouble();
+        int buyoutPrice = buf.readInt();
+        int reputation = buf.readInt();
+        int linkedTcCount = buf.readInt();
+
         boolean inFed = buf.readBoolean();
         UUID fedId = null;
         String fName = "";
         String lName = "";
         boolean isLead = false;
+        double totalCivilScore = 0.0;
+        int totalReputation = 0;
+        int influenceRadiusChunks = 0;
         List<SubTownEntry> subs = new ArrayList<>();
 
         if (inFed) {
@@ -122,6 +199,9 @@ public class TownHallSyncPayload {
             fName = buf.readUtf();
             lName = buf.readUtf();
             isLead = buf.readBoolean();
+            totalCivilScore = buf.readDouble();
+            totalReputation = buf.readInt();
+            influenceRadiusChunks = buf.readInt();
 
             int sSize = buf.readInt();
             for (int i = 0; i < sSize; i++) {
@@ -129,7 +209,10 @@ public class TownHallSyncPayload {
             }
         }
 
-        return new TownHallSyncPayload(vId, tName, lvl, oName, pos, isRemote, buffs,
-                inFed, fedId, fName, lName, isLead, subs);
+        return new TownHallSyncPayload(
+                vId, tName, lvl, oName, pos, isRemote, buffs,
+                incorporated, villagers, beds, workstations, civilScore, buyoutPrice, reputation, linkedTcCount,
+                inFed, fedId, fName, lName, isLead, totalCivilScore, totalReputation, influenceRadiusChunks, subs
+        );
     }
 }

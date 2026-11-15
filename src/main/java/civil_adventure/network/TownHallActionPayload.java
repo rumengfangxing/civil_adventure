@@ -6,17 +6,19 @@ import java.util.UUID;
 
 /**
  * 市政方碑与联邦操作数据包 (C2S)：
- * 客户端向服务端发起城镇升级、改名、联邦创立与跳转接管指令。
+ * 客户端向服务端发起村庄收编 (赎买/共建)、改名、联邦创立与跳转监管指令。
  */
 public class TownHallActionPayload {
 
     public enum ActionType {
-        UPGRADE,
+        BUYOUT_VILLAGE,
+        ANNEX_CIVIL,
         RENAME,
         CREATE_FEDERATION,
         JOIN_FEDERATION,
         LEAVE_FEDERATION,
-        SWITCH_VIEW
+        SWITCH_VIEW,
+        REFRESH_SCAN
     }
 
     public final ActionType action;
@@ -31,8 +33,16 @@ public class TownHallActionPayload {
         this.uuidArg = uuidArg;
     }
 
-    public static TownHallActionPayload upgrade(UUID townId, String buffOfferId) {
-        return new TownHallActionPayload(ActionType.UPGRADE, townId, buffOfferId, null);
+    public static TownHallActionPayload buyoutVillage(UUID townId) {
+        return new TownHallActionPayload(ActionType.BUYOUT_VILLAGE, townId, null, null);
+    }
+
+    public static TownHallActionPayload annexCivil(UUID townId) {
+        return new TownHallActionPayload(ActionType.ANNEX_CIVIL, townId, null, null);
+    }
+
+    public static TownHallActionPayload refreshScan(UUID townId) {
+        return new TownHallActionPayload(ActionType.REFRESH_SCAN, townId, null, null);
     }
 
     public static TownHallActionPayload rename(UUID townId, String newName) {

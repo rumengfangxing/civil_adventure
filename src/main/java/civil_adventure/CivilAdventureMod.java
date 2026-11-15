@@ -247,6 +247,9 @@ public class CivilAdventureMod {
         if (event.phase != TickEvent.Phase.END) return;
         if (scoreService == null) return;
 
+        // 驱动联邦领地 Buff 全域辐射
+        civil_adventure.federation.FederationZoneBuffService.onServerTick(event.getServer());
+
         long currentTick = event.getServer().getTickCount();
 
         for (ServerLevel level : event.getServer().getAllLevels()) {

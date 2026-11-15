@@ -10,6 +10,7 @@
     "CivilMapTintPaletteMixin",
     "CivilRegionClassifierMixin",
     "CivilizationScoreMixin",
+    "TownCenterSpacingMixin",
     "ZonePolicyMixin"
   ],
   "client": [

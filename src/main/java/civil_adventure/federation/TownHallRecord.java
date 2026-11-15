@@ -13,7 +13,7 @@ import net.minecraft.world.level.Level;
 import java.util.*;
 
 /**
- * 市政方碑 / 城镇记录：存储城镇元数据、等级、归属所有者及已激活增益池
+ * 市政方碑 / 聚落城镇记录：存储村庄共存状态、基础设施评估、已收编属性及合并的文明讲台增益
  */
 public class TownHallRecord {
     private final UUID id;
@@ -22,8 +22,19 @@ public class TownHallRecord {
     private String ownerName;
     private ResourceKey<Level> dimension;
     private BlockPos pos;
-    private int level;
+    private int level = 1;
     private UUID federationId;
+
+    // 村庄依附与共存机制
+    private boolean incorporated = false; // 是否已完成共存/赎买并正式收编
+    private int villagers = 0;
+    private int beds = 0;
+    private int workstations = 0;
+    private double civilScore = 0.0;
+    private int buyoutPrice = 16;
+    private int reputation = 0;
+    private int linkedTcCount = 0;
+
     private final List<String> activeBuffs = new ArrayList<>();
 
     public TownHallRecord(UUID id, String name, UUID ownerUuid, String ownerName,
@@ -50,6 +61,25 @@ public class TownHallRecord {
     public void setLevel(int level) { this.level = Math.max(1, level); }
     public UUID getFederationId() { return federationId; }
     public void setFederationId(UUID federationId) { this.federationId = federationId; }
+
+    public boolean isIncorporated() { return incorporated; }
+    public void setIncorporated(boolean incorporated) { this.incorporated = incorporated; }
+    public int getVillagers() { return villagers; }
+    public void setVillagers(int villagers) { this.villagers = villagers; }
+    public int getBeds() { return beds; }
+    public void setBeds(int beds) { this.beds = beds; }
+    public int getWorkstations() { return workstations; }
+    public void setWorkstations(int workstations) { this.workstations = workstations; }
+    public double getCivilScore() { return civilScore; }
+    public void setCivilScore(double civilScore) { this.civilScore = civilScore; }
+    public int getBuyoutPrice() { return buyoutPrice; }
+    public void setBuyoutPrice(int buyoutPrice) { this.buyoutPrice = buyoutPrice; }
+    public int getReputation() { return reputation; }
+    public void setReputation(int reputation) { this.reputation = reputation; }
+    public void addReputation(int delta) { this.reputation += delta; }
+    public int getLinkedTcCount() { return linkedTcCount; }
+    public void setLinkedTcCount(int linkedTcCount) { this.linkedTcCount = linkedTcCount; }
+
     public List<String> getActiveBuffs() { return activeBuffs; }
 
     public void addActiveBuff(String buffOfferId) {
@@ -80,6 +110,15 @@ public class TownHallRecord {
         tag.putInt("Level", level);
         if (federationId != null) tag.putUUID("FederationId", federationId);
 
+        tag.putBoolean("Incorporated", incorporated);
+        tag.putInt("Villagers", villagers);
+        tag.putInt("Beds", beds);
+        tag.putInt("Workstations", workstations);
+        tag.putDouble("CivilScore", civilScore);
+        tag.putInt("BuyoutPrice", buyoutPrice);
+        tag.putInt("Reputation", reputation);
+        tag.putInt("LinkedTcCount", linkedTcCount);
+
         ListTag buffList = new ListTag();
         for (String b : activeBuffs) {
             buffList.add(StringTag.valueOf(b));
@@ -100,6 +139,15 @@ public class TownHallRecord {
         UUID fedId = tag.hasUUID("FederationId") ? tag.getUUID("FederationId") : null;
 
         TownHallRecord rec = new TownHallRecord(id, name, ownerUuid, ownerName, dim, pos, level, fedId);
+        if (tag.contains("Incorporated")) rec.incorporated = tag.getBoolean("Incorporated");
+        if (tag.contains("Villagers")) rec.villagers = tag.getInt("Villagers");
+        if (tag.contains("Beds")) rec.beds = tag.getInt("Beds");
+        if (tag.contains("Workstations")) rec.workstations = tag.getInt("Workstations");
+        if (tag.contains("CivilScore")) rec.civilScore = tag.getDouble("CivilScore");
+        if (tag.contains("BuyoutPrice")) rec.buyoutPrice = tag.getInt("BuyoutPrice");
+        if (tag.contains("Reputation")) rec.reputation = tag.getInt("Reputation");
+        if (tag.contains("LinkedTcCount")) rec.linkedTcCount = tag.getInt("LinkedTcCount");
+
         if (tag.contains("ActiveBuffs", Tag.TAG_LIST)) {
             ListTag list = tag.getList("ActiveBuffs", Tag.TAG_STRING);
             for (int i = 0; i < list.size(); i++) {
