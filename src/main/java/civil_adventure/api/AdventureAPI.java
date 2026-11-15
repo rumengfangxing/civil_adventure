@@ -63,6 +63,53 @@ public final class AdventureAPI {
     }
 
     // ===================================================================
+    //  城镇中心与结构脱离式领地创建 API
+    // ===================================================================
+
+    /**
+     * 在指定位置脱离结构束缚创建一个自定义城镇中心或敌对据点。
+     * @param level 服务端世界
+     * @param pos 中心方块坐标
+     * @param factionId 所属派系 ID（例如 "civil_adventure:fungal" 或 "civil_adventure:neutral"）
+     * @param name 城镇/据点名称
+     * @param radiusChunks 领地半径（区块）
+     * @param baseScore 基础分值
+     * @return 创建成功的 CustomTerritoryRecord
+     */
+    public static civil_adventure.siege.CustomTerritoryRecord createTown(ServerLevel level, BlockPos pos, ResourceLocation factionId,
+                                                                         String name, int radiusChunks, float baseScore) {
+        civil_adventure.faction.FactionDefinition faction = civil_adventure.faction.FactionRegistry.getById(factionId);
+        boolean isHostile = faction != null && !faction.isCivilization();
+        civil_adventure.siege.CustomTerritoryRecord record = new civil_adventure.siege.CustomTerritoryRecord(
+                UUID.randomUUID(), name, factionId, pos, radiusChunks, baseScore, isHostile, new net.minecraft.nbt.CompoundTag()
+        );
+        civil_adventure.siege.CustomTerritoryStorage.get(level).addTerritory(record);
+
+        AdventureScoreService svc = CivilAdventureMod.getScoreService();
+        if (svc != null) {
+            svc.rebuildClustersImmediately(level);
+        }
+        return record;
+    }
+
+    /** 按名称移除自定义城镇/据点 */
+    public static boolean removeTown(ServerLevel level, String name) {
+        boolean removed = civil_adventure.siege.CustomTerritoryStorage.get(level).removeTerritoryByName(name);
+        if (removed) {
+            AdventureScoreService svc = CivilAdventureMod.getScoreService();
+            if (svc != null) {
+                svc.rebuildClustersImmediately(level);
+            }
+        }
+        return removed;
+    }
+
+    /** 获取当前世界所有自定义城镇与据点列表 */
+    public static Collection<civil_adventure.siege.CustomTerritoryRecord> getAllTowns(ServerLevel level) {
+        return civil_adventure.siege.CustomTerritoryStorage.get(level).getAll();
+    }
+
+    // ===================================================================
     //  向后兼容接口 (Backward Compatibility)
     // ===================================================================
 

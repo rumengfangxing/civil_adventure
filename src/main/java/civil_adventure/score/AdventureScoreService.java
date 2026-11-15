@@ -42,6 +42,14 @@ public class AdventureScoreService {
     private final ConcurrentHashMap<ResourceLocation, MacroClusterManager> clusterManagers =
             new ConcurrentHashMap<>();
 
+    // 维度 ResourceLocation → HostileTerritoryNodeManager (攻城与敌对虚拟节点状态机)
+    private final ConcurrentHashMap<ResourceLocation, civil_adventure.siege.HostileTerritoryNodeManager> nodeManagers =
+            new ConcurrentHashMap<>();
+
+    public civil_adventure.siege.HostileTerritoryNodeManager getNodeManager(ResourceLocation dim) {
+        return nodeManagers.computeIfAbsent(dim, k -> new civil_adventure.siege.HostileTerritoryNodeManager());
+    }
+
     // 待重算区块坐标集合 Set<Long>
     private final ConcurrentHashMap<ResourceLocation, Set<Long>> dirtyChunks =
             new ConcurrentHashMap<>();
@@ -79,6 +87,16 @@ public class AdventureScoreService {
 
     public void registerActiveSuppressor(ResourceLocation dim, BlockPos pos, float waveRadius) {
         activeSuppressorBubbles.computeIfAbsent(dim, k -> new ConcurrentHashMap<>()).put(pos, waveRadius);
+    }
+
+    public Map<BlockPos, Float> getActiveSuppressorBubbles(ResourceLocation dim) {
+        Map<BlockPos, Float> map = activeSuppressorBubbles.get(dim);
+        return map != null ? Collections.unmodifiableMap(map) : Collections.emptyMap();
+    }
+
+    public float[] getRawScores(ResourceLocation dim, long key) {
+        var rawMap = chunkScores.get(dim);
+        return rawMap != null ? rawMap.get(key) : null;
     }
 
     public void unregisterActiveSuppressor(ResourceLocation dim, BlockPos pos) {
@@ -219,6 +237,9 @@ public class AdventureScoreService {
 
         // 驱动平滑倒灌回弹波
         tickDecayWaves(level, currentTick);
+
+        // 驱动攻城状态机与心跳事件
+        getNodeManager(dim).tick(level, currentTick);
 
         Long end = cooldownEnds.get(dim);
         if (end == null || end < 0) return;
@@ -509,6 +530,7 @@ public class AdventureScoreService {
         }
 
         getClusterManager(dim).rebuildClusters(level, effectiveMap);
+        getNodeManager(dim).syncClusters(getClusterManager(dim).getAllClusters());
         syncToPlayers(level);
     }
 
@@ -617,6 +639,11 @@ public class AdventureScoreService {
 
         if (!addedSuppressions.isEmpty() || anyStructureReduced) {
             rebuildClusters(level);
+            MacroCluster cluster = getClusterAt(level, pos);
+            if (cluster != null && cluster.hasDominance() && cluster.getDominantIndex() > 0) {
+                float totalDeducted = (float) (fixed * (addedSuppressions.size() + (anyStructureReduced ? 2 : 0)));
+                getNodeManager(dim).onThreatDeducted(level, cluster, totalDeducted);
+            }
         }
         return addedSuppressions;
     }

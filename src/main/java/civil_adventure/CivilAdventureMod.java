@@ -137,9 +137,15 @@ public class CivilAdventureMod {
         MinecraftForge.EVENT_BUS.addListener(this::onPlayerLogin);
         MinecraftForge.EVENT_BUS.addListener(this::onPlayerLogout);
         MinecraftForge.EVENT_BUS.addListener(this::onPlayerChangeDimension);
+        MinecraftForge.EVENT_BUS.addListener(this::onRegisterCommands);
+    }
+
+    private void onRegisterCommands(net.minecraftforge.event.RegisterCommandsEvent event) {
+        civil_adventure.command.CivilAdventureCommand.register(event.getDispatcher());
     }
 
     private void onAddReloadListeners(AddReloadListenerEvent event) {
+        event.addListener(new civil_adventure.siege.SiegeEventManager());
         event.addListener(new SimplePreparableReloadListener<Void>() {
             @Override
             protected Void prepare(ResourceManager resourceManager, ProfilerFiller profilerFiller) {

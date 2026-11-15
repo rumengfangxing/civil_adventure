@@ -1,0 +1,53 @@
+{
+  "id": "civil_adventure:spore_forward_expansion",
+  "faction": "civil_adventure:fungal",
+  "triggers": [
+    { "type": "interval_pulse", "interval_ticks": 6000 }
+  ],
+  "probes": [
+    {
+      "id": "frontline_radar",
+      "type": "suppressor_probe",
+      "radius_chunks": 6
+    }
+  ],
+  "conditions": [
+    { "type": "probe_check", "probe": "frontline_radar", "field": "has_suppressor", "equals": "true" },
+    { "type": "cooldown", "cooldown_ticks": 7200 }
+  ],
+  "actions": [
+    {
+      "type": "title",
+      "title": "§4[母巢扩张] 前沿菌毯正在构筑防御哨塔！",
+      "subtitle": "§c敌对势力正在前线建立新的战略支点...",
+      "fadeIn": 10,
+      "stay": 60,
+      "fadeOut": 20
+    },
+    {
+      "type": "place_structure",
+      "template": "spore:biomass_tower",
+      "positioning": {
+        "mode": "forward_expansion",
+        "target_x": "{frontline_radar.nearest_suppressor_x}",
+        "target_z": "{frontline_radar.nearest_suppressor_z}",
+        "distance": 20.0,
+        "max_slope_variation": 2
+      },
+      "settings": {
+        "rotation": "random",
+        "integrity": 1.0,
+        "clear_vegetation": true,
+        "include_entities": true
+      },
+      "track_threat_score": 150.0
+    },
+    {
+      "type": "sound",
+      "sound": "minecraft:block.sculk_shrieker.shriek",
+      "target": "all_players",
+      "volume": 2.0,
+      "pitch": 0.6
+    }
+  ]
+}

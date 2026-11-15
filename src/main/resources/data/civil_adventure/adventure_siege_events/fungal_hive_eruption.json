@@ -1,0 +1,59 @@
+{
+  "id": "civil_adventure:fungal_hive_eruption",
+  "faction": "civil_adventure:fungal",
+  "triggers": [
+    { "type": "tension_full", "min_tension": 100.0 }
+  ],
+  "probes": [
+    {
+      "id": "outpost_scanner",
+      "type": "suppressor_probe",
+      "radius_chunks": 4
+    },
+    {
+      "id": "player_scanner",
+      "type": "player_threat_probe",
+      "radius_blocks": 48
+    }
+  ],
+  "conditions": [
+    { "type": "tier_req", "min_tier": 1 },
+    { "type": "cooldown", "cooldown_ticks": 4800 },
+    { "type": "player_present", "radius": 64 }
+  ],
+  "actions": [
+    {
+      "type": "sound",
+      "sound": "minecraft:entity.wither.spawn",
+      "target": "all_players",
+      "volume": 1.5,
+      "pitch": 0.6
+    },
+    {
+      "type": "title",
+      "title": "§c[母巢警报] 猩红孢子发生剧烈反冲！",
+      "subtitle": "§7检测到领地遭受外来压制，防御突击群正在集结...",
+      "fadeIn": 10,
+      "stay": 60,
+      "fadeOut": 20
+    },
+    {
+      "type": "apply_effect",
+      "target": "players",
+      "radius": 48,
+      "effect": "minecraft:darkness",
+      "duration": 200,
+      "amplifier": 0
+    },
+    {
+      "type": "spawn_mobs",
+      "location": "near_suppressor",
+      "radius": 8,
+      "entities": [
+        { "entity": "spore:inf_human", "count": "3..5" },
+        { "entity": "spore:proto", "count": 1 }
+      ],
+      "auto_aggro": true
+    }
+  ]
+}

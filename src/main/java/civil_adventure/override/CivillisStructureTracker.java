@@ -102,6 +102,29 @@ public final class CivillisStructureTracker {
                 result.add(new ActiveStructure(rootKey, faction, perChunkScore));
             }
         }
+
+        // 叠加结构脱离式自定义城镇与据点 (CustomTerritoryStorage)
+        List<civil_adventure.siege.CustomTerritoryRecord> customTowns = civil_adventure.siege.CustomTerritoryStorage.get(level).getCoveringChunk(cx, cz);
+        for (civil_adventure.siege.CustomTerritoryRecord rec : customTowns) {
+            FactionDefinition fac = FactionRegistry.getById(rec.factionId());
+            if (fac == null && rec.isHostile()) {
+                fac = FactionRegistry.DEFAULT_ADVENTURE;
+            }
+            if (fac == null) continue;
+
+            long customRootKey = ChunkCoordPacker.pack(rec.center().getX() >> 4, rec.center().getZ() >> 4);
+            if (CleansedStructureStorage.get(level).isCleansed(customRootKey)) {
+                continue;
+            }
+
+            double remaining = getRemainingScore(level, customRootKey, rec.baseScore());
+            if (remaining > 0.0) {
+                int r = rec.radiusChunks();
+                int totalChunks = Math.max(1, (2 * r + 1) * (2 * r + 1));
+                result.add(new ActiveStructure(customRootKey, fac, remaining / totalChunks));
+            }
+        }
+
         return result;
     }
 

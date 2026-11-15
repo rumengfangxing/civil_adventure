@@ -1,0 +1,46 @@
+{
+  "id": "civil_adventure:anti_suppressor_strike",
+  "triggers": [
+    { "type": "threat_deducted", "min_drop": 15.0 }
+  ],
+  "probes": [
+    {
+      "id": "outpost_scanner",
+      "type": "suppressor_probe",
+      "radius_chunks": 4
+    }
+  ],
+  "conditions": [
+    { "type": "probe_check", "probe": "outpost_scanner", "field": "has_suppressor", "equals": "true" },
+    { "type": "cooldown", "cooldown_ticks": 3600 }
+  ],
+  "actions": [
+    {
+      "type": "title",
+      "title": "§4[据点声纳] 锁定外来压制核心！",
+      "subtitle": "§c定位目标坐标，突袭先锋已出动！",
+      "fadeIn": 10,
+      "stay": 50,
+      "fadeOut": 15
+    },
+    {
+      "type": "sound",
+      "sound": "minecraft:entity.warden.sonic_boom",
+      "target": "all_players",
+      "volume": 2.0,
+      "pitch": 0.7
+    },
+    {
+      "type": "spawn_mobs",
+      "location": "at_coords",
+      "x": "{outpost_scanner.nearest_suppressor_x}",
+      "y": "{outpost_scanner.nearest_suppressor_y}",
+      "z": "{outpost_scanner.nearest_suppressor_z}",
+      "radius": 4,
+      "entities": [
+        { "entity": "spore:inf_human", "count": "3..5" }
+      ],
+      "auto_aggro": true
+    }
+  ]
+}

@@ -1,0 +1,43 @@
+{
+  "id": "civil_adventure:illager_retaliation_raid",
+  "faction": "civil_adventure:adventure",
+  "triggers": [
+    { "type": "tension_full", "min_tension": 100.0 }
+  ],
+  "conditions": [
+    { "type": "cooldown", "cooldown_ticks": 6000 }
+  ],
+  "actions": [
+    {
+      "type": "sound",
+      "sound": "minecraft:event.raid.horn",
+      "target": "all_players",
+      "volume": 2.0,
+      "pitch": 0.8
+    },
+    {
+      "type": "weather",
+      "weather": "thunder",
+      "duration_ticks": 2400,
+      "lightning": true
+    },
+    {
+      "type": "title",
+      "title": "§4[灾厄号角] 掠夺者巡逻突击队发起围剿！",
+      "subtitle": "§6摧毁据点的入侵者，接受审判！",
+      "fadeIn": 10,
+      "stay": 70,
+      "fadeOut": 20
+    },
+    {
+      "type": "spawn_mobs",
+      "location": "perimeter",
+      "radius": 16,
+      "entities": [
+        { "entity": "minecraft:pillager", "count": 4 },
+        { "entity": "minecraft:vindicator", "count": 2 }
+      ],
+      "auto_aggro": true
+    }
+  ]
+}
