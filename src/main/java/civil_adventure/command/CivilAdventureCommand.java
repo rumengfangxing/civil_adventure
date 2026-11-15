@@ -10,6 +10,8 @@ import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
+import net.minecraft.commands.SharedSuggestionProvider;
+import net.minecraft.commands.arguments.ResourceLocationArgument;
 import net.minecraft.commands.arguments.coordinates.BlockPosArgument;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
@@ -31,29 +33,32 @@ public class CivilAdventureCommand {
                 .then(Commands.literal("town")
                     // 创建城镇/据点
                     .then(Commands.literal("create")
-                        .then(Commands.argument("faction", StringArgumentType.word())
+                        .then(Commands.argument("faction", ResourceLocationArgument.id())
+                            .suggests((ctx, builder) -> SharedSuggestionProvider.suggestResource(
+                                FactionRegistry.getAllFactions().stream().map(FactionDefinition::id), builder
+                            ))
                             .then(Commands.argument("name", StringArgumentType.string())
                                 .executes(ctx -> createTown(ctx.getSource(),
-                                        StringArgumentType.getString(ctx, "faction"),
+                                        ResourceLocationArgument.getId(ctx, "faction"),
                                         StringArgumentType.getString(ctx, "name"),
                                         BlockPos.containing(ctx.getSource().getPosition()),
                                         4, 500.0f))
                                 .then(Commands.argument("pos", BlockPosArgument.blockPos())
                                     .executes(ctx -> createTown(ctx.getSource(),
-                                            StringArgumentType.getString(ctx, "faction"),
+                                            ResourceLocationArgument.getId(ctx, "faction"),
                                             StringArgumentType.getString(ctx, "name"),
                                             BlockPosArgument.getLoadedBlockPos(ctx, "pos"),
                                             4, 500.0f))
                                     .then(Commands.argument("radius_chunks", IntegerArgumentType.integer(1, 16))
                                         .executes(ctx -> createTown(ctx.getSource(),
-                                                StringArgumentType.getString(ctx, "faction"),
+                                                ResourceLocationArgument.getId(ctx, "faction"),
                                                 StringArgumentType.getString(ctx, "name"),
                                                 BlockPosArgument.getLoadedBlockPos(ctx, "pos"),
                                                 IntegerArgumentType.getInteger(ctx, "radius_chunks"),
                                                 500.0f))
                                         .then(Commands.argument("base_score", FloatArgumentType.floatArg(1.0f, 10000.0f))
                                             .executes(ctx -> createTown(ctx.getSource(),
-                                                    StringArgumentType.getString(ctx, "faction"),
+                                                    ResourceLocationArgument.getId(ctx, "faction"),
                                                     StringArgumentType.getString(ctx, "name"),
                                                     BlockPosArgument.getLoadedBlockPos(ctx, "pos"),
                                                     IntegerArgumentType.getInteger(ctx, "radius_chunks"),
@@ -69,17 +74,12 @@ public class CivilAdventureCommand {
         );
     }
 
-    private static int createTown(CommandSourceStack source, String factionStr, String name, BlockPos pos, int radius, float score) {
+    private static int createTown(CommandSourceStack source, ResourceLocation factionId, String name, BlockPos pos, int radius, float score) {
         ServerLevel level = source.getLevel();
-        ResourceLocation factionId = ResourceLocation.tryParse(factionStr);
-        if (factionId == null) {
-            source.sendFailure(Component.literal("§c无效的派系 ID 格式: " + factionStr));
-            return 0;
-        }
 
         FactionDefinition fac = FactionRegistry.getById(factionId);
         if (fac == null) {
-            source.sendFailure(Component.literal("§c未找到已注册派系: " + factionId + "，请检查拼写或数据包配置！"));
+            source.sendFailure(Component.literal("§c未找到已注册派系: " + factionId + "，按 TAB 键可查看可用派系列表！"));
             return 0;
         }
 
