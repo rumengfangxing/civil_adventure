@@ -128,20 +128,24 @@ public final class FactionDefinition {
     public Set<TagKey<Structure>> structureTags() { return structureTags; }
     public double structureBaseScore() { return structureBaseScore; }
 
+    public boolean hasCustomTitle() {
+        return dominanceTitle != null && !dominanceTitle.isEmpty();
+    }
+
     public String dominanceTitle() {
         if (dominanceTitle != null && !dominanceTitle.isEmpty()) return dominanceTitle;
-        if (isCivilization()) return "§b【地缘易帜 · 文明复兴】";
-        if (isAdventure()) return "§4【地缘易帜 · 铁血征服】";
-        if (id.getPath().contains("fungal") || id.getPath().contains("spore")) return "§5【地缘易帜 · 猩红同化】";
-        return "§6【地缘易帜 · " + getDisplayName() + "】";
+        if (isCivilization()) return "§b【该地区已易主】";
+        if (isAdventure()) return "§c【该地区已易主】";
+        if (id.getPath().contains("fungal") || id.getPath().contains("spore")) return "§5【该地区已易主】";
+        return "§e【该地区已易主】";
     }
 
     public String dominanceSlogan() {
         if (dominanceSlogan != null && !dominanceSlogan.isEmpty()) return dominanceSlogan;
-        if (isCivilization()) return "§f烽燧重燃，人类的意志重铸这片大地的秩序。";
-        if (isAdventure()) return "§6掠夺者的战角撕裂长空……残存荒野已沦为劫掠要塞！";
-        if (id.getPath().contains("fungal") || id.getPath().contains("spore")) return "§d菌丝吞噬残骸……旧日秩序在母巢脉动中彻底沦陷！";
-        return "§e新的霸权已在这片大地确立绝对统治。";
+        if (isCivilization()) return "§b秩序重塑：该区域已重归【文明派系】掌控之中";
+        if (isAdventure()) return "§6战旗更替：该区域已落入【灾厄派系】控制之下";
+        if (id.getPath().contains("fungal") || id.getPath().contains("spore")) return "§d异化扩散：该区域已落入【感染派系】控制之下";
+        return "§e势力更迭：该区域已落入【" + getDisplayName() + "】控制之下";
     }
 
     public String dominanceSound() {

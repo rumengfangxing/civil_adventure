@@ -52,8 +52,8 @@ public final class FactionRegistry {
             0.0,
             List.of(),
             List.of(),
-            "§b【地缘易帜 · 文明复兴】",
-            "§f烽燧重燃，人类的意志重铸这片大地的秩序。",
+            "§b【该地区已易主】",
+            "§b秩序重塑：该区域已重归【文明派系】掌控之中",
             "minecraft:ui.toast.challenge_complete"
     );
 
@@ -77,8 +77,8 @@ public final class FactionRegistry {
             500.0,
             List.of(),
             List.of(),
-            "§4【地缘易帜 · 铁血征服】",
-            "§6掠夺者的号角撕裂长空……残存荒野已沦为劫掠要塞！",
+            "§c【该地区已易主】",
+            "§6战旗更替：该区域已落入【灾厄派系】控制之下",
             "minecraft:event.raid.horn"
     );
 
