@@ -70,6 +70,8 @@ public class CivilAdventureMod {
         DeferredRegister.create(ForgeRegistries.ITEMS, MOD_ID);
     public static final DeferredRegister<BlockEntityType<?>> BLOCK_ENTITIES =
         DeferredRegister.create(ForgeRegistries.BLOCK_ENTITY_TYPES, MOD_ID);
+    public static final DeferredRegister<net.minecraft.world.inventory.MenuType<?>> MENUS =
+        DeferredRegister.create(ForgeRegistries.MENU_TYPES, MOD_ID);
 
     public static final RegistryObject<AdventureSuppressorBlock> SUPPRESSOR_BLOCK = BLOCKS.register(
         "adventure_suppressor",
@@ -85,6 +87,26 @@ public class CivilAdventureMod {
         BLOCK_ENTITIES.register("adventure_suppressor",
             () -> BlockEntityType.Builder.of(
                 AdventureSuppressorBlockEntity::new, SUPPRESSOR_BLOCK.get()).build(null));
+
+    public static final RegistryObject<civil_adventure.block.TownHallMonolithBlock> TOWN_HALL_BLOCK = BLOCKS.register(
+        "town_hall_monolith",
+        () -> new civil_adventure.block.TownHallMonolithBlock(BlockBehaviour.Properties.of()
+            .strength(4.0F, 1200.0F)
+            .lightLevel(s -> 10)
+            .requiresCorrectToolForDrops()));
+
+    public static final RegistryObject<Item> TOWN_HALL_ITEM = ITEMS.register(
+        "town_hall_monolith",
+        () -> new net.minecraft.world.item.BlockItem(TOWN_HALL_BLOCK.get(), new Item.Properties()));
+
+    public static final RegistryObject<BlockEntityType<civil_adventure.block.TownHallMonolithBlockEntity>> TOWN_HALL_BLOCK_ENTITY =
+        BLOCK_ENTITIES.register("town_hall_monolith",
+            () -> BlockEntityType.Builder.of(
+                civil_adventure.block.TownHallMonolithBlockEntity::new, TOWN_HALL_BLOCK.get()).build(null));
+
+    public static final RegistryObject<net.minecraft.world.inventory.MenuType<civil_adventure.menu.TownHallMenu>> TOWN_HALL_MENU =
+        MENUS.register("town_hall",
+            () -> net.minecraftforge.common.extensions.IForgeMenuType.create(civil_adventure.menu.TownHallMenu::new));
 
     private static volatile AdventureScoreService scoreService;
     private static volatile EntityFactionTagManager entityTagManager;
@@ -103,6 +125,7 @@ public class CivilAdventureMod {
         BLOCKS.register(modBus);
         ITEMS.register(modBus);
         BLOCK_ENTITIES.register(modBus);
+        MENUS.register(modBus);
         modBus.addListener(this::onCreativeTab);
 
         int id = 0;
@@ -124,6 +147,30 @@ public class CivilAdventureMod {
                     net.minecraftforge.api.distmarker.Dist.CLIENT,
                     () -> () -> civil_adventure.client.ClientPayloadHandler.handleClusterSync(pkt, ctx.get())
                 );
+                ctx.get().setPacketHandled(true);
+            });
+
+        CHANNEL.registerMessage(id++, civil_adventure.network.TownHallSyncPayload.class,
+            civil_adventure.network.TownHallSyncPayload::write,
+            civil_adventure.network.TownHallSyncPayload::read,
+            (pkt, ctx) -> {
+                net.minecraftforge.fml.DistExecutor.unsafeRunWhenOn(
+                    net.minecraftforge.api.distmarker.Dist.CLIENT,
+                    () -> () -> civil_adventure.client.ClientPayloadHandler.handleTownHallSync(pkt, ctx.get())
+                );
+                ctx.get().setPacketHandled(true);
+            });
+
+        CHANNEL.registerMessage(id++, civil_adventure.network.TownHallActionPayload.class,
+            civil_adventure.network.TownHallActionPayload::write,
+            civil_adventure.network.TownHallActionPayload::read,
+            (pkt, ctx) -> {
+                ctx.get().enqueueWork(() -> {
+                    net.minecraft.server.level.ServerPlayer player = ctx.get().getSender();
+                    if (player != null && player.containerMenu instanceof civil_adventure.menu.TownHallMenu menu) {
+                        menu.handleAction(player, pkt);
+                    }
+                });
                 ctx.get().setPacketHandled(true);
             });
 
@@ -244,6 +291,9 @@ public class CivilAdventureMod {
                 prevPlayerFaction.put(puid, currentFactionIdx);
             }
         }
+
+        // 4. 驱动联邦与市政方碑跨城镇地缘增益调度
+        civil_adventure.federation.FederationBuffService.onServerTick(event.getServer());
     }
 
     private void onLivingDeath(LivingDeathEvent event) {
@@ -308,6 +358,7 @@ public class CivilAdventureMod {
     private void onCreativeTab(BuildCreativeModeTabContentsEvent event) {
         if (event.getTabKey() == CreativeModeTabs.FUNCTIONAL_BLOCKS) {
             event.accept(SUPPRESSOR_ITEM.get());
+            event.accept(TOWN_HALL_ITEM.get());
         }
     }
 

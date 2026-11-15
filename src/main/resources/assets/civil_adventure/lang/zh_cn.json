@@ -4,5 +4,8 @@
   "block.civil_adventure.adventure_suppressor": "冒险区压制核心",
   "civil_adventure.faction.civilization.name": "文明派系",
   "civil_adventure.faction.adventure.name": "灾厄派系",
-  "civil_adventure.faction.fungal.name": "感染派系"
+  "civil_adventure.faction.fungal.name": "感染派系",
+  "block.civil_adventure.town_hall_monolith": "市政方碑",
+  "gui.civil_adventure.town_hall.title": "市政方碑 - 城镇中心",
+  "gui.civil_adventure.federation.title": "联邦总署"
 }

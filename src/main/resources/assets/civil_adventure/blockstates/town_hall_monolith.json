@@ -1,0 +1,8 @@
+{
+  "variants": {
+    "facing=north": { "model": "civil_adventure:block/town_hall_monolith" },
+    "facing=south": { "model": "civil_adventure:block/town_hall_monolith", "y": 180 },
+    "facing=west":  { "model": "civil_adventure:block/town_hall_monolith", "y": 270 },
+    "facing=east":  { "model": "civil_adventure:block/town_hall_monolith", "y": 90 }
+  }
+}

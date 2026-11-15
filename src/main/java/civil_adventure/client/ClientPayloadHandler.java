@@ -39,4 +39,17 @@ public class ClientPayloadHandler {
         });
         ctx.setPacketHandled(true);
     }
+
+    public static void handleTownHallSync(civil_adventure.network.TownHallSyncPayload payload, net.minecraftforge.network.NetworkEvent.Context ctx) {
+        ctx.enqueueWork(() -> {
+            net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
+            if (mc.player != null && mc.player.containerMenu instanceof civil_adventure.menu.TownHallMenu menu) {
+                menu.setClientState(payload);
+                if (mc.screen instanceof civil_adventure.client.gui.TownHallScreen screen) {
+                    screen.rebuildWidgets();
+                }
+            }
+        });
+        ctx.setPacketHandled(true);
+    }
 }

@@ -20,6 +20,9 @@ public record CustomTerritoryRecord(
         boolean isHostile,
         CompoundTag extraData
 ) {
+    public CustomTerritoryRecord(UUID id, String name, ResourceLocation factionId, BlockPos center, int radiusChunks, float baseScore) {
+        this(id, name, factionId, center, radiusChunks, baseScore, false, new CompoundTag());
+    }
     public CompoundTag save() {
         CompoundTag tag = new CompoundTag();
         tag.putUUID("Id", id);

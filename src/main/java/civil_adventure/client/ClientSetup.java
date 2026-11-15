@@ -19,6 +19,10 @@ public class ClientSetup {
     public static void onClientSetup(FMLClientSetupEvent event) {
         event.enqueueWork(() -> {
             OverlayProfileRegistry.init();
+            net.minecraft.client.gui.screens.MenuScreens.register(
+                CivilAdventureMod.TOWN_HALL_MENU.get(),
+                civil_adventure.client.gui.TownHallScreen::new
+            );
         });
     }
 
