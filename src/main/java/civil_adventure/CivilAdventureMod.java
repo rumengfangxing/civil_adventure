@@ -138,6 +138,7 @@ public class CivilAdventureMod {
         MinecraftForge.EVENT_BUS.addListener(this::onPlayerLogout);
         MinecraftForge.EVENT_BUS.addListener(this::onPlayerChangeDimension);
         MinecraftForge.EVENT_BUS.addListener(this::onRegisterCommands);
+        MinecraftForge.EVENT_BUS.addListener(civil_adventure.faction.event.DominanceBroadcastHandler::onDominanceChange);
     }
 
     private void onRegisterCommands(net.minecraftforge.event.RegisterCommandsEvent event) {

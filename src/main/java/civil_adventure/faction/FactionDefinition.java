@@ -21,6 +21,7 @@ import java.util.*;
  * - 是 / 非 (is / not) Tags
  * - 实体白名单 (tags + entity types)
  * - 优势增益属性与药水效果
+ * - 地缘易帜优势态标语与广播效果 (dominance broadcast)
  */
 public final class FactionDefinition {
 
@@ -44,6 +45,10 @@ public final class FactionDefinition {
     private final List<EntityConfig.AttrMod> attributeModifiers;
     private final List<EntityConfig.EffectDef> potionEffects;
 
+    private final String dominanceTitle;
+    private final String dominanceSlogan;
+    private final String dominanceSound;
+
     public FactionDefinition(
             ResourceLocation id,
             byte index,
@@ -62,6 +67,33 @@ public final class FactionDefinition {
             List<EntityConfig.AttrMod> attributeModifiers,
             List<EntityConfig.EffectDef> potionEffects
     ) {
+        this(id, index, nameTranslationKey, colorRgb, minDominanceScore, isTag, notTag,
+                entityWhitelistTags, entityWhitelistTypes, blockWeights, blockTags,
+                structureIds, structureTags, structureBaseScore, attributeModifiers, potionEffects,
+                null, null, null);
+    }
+
+    public FactionDefinition(
+            ResourceLocation id,
+            byte index,
+            String nameTranslationKey,
+            int colorRgb,
+            double minDominanceScore,
+            String isTag,
+            String notTag,
+            Set<TagKey<EntityType<?>>> entityWhitelistTags,
+            Set<EntityType<?>> entityWhitelistTypes,
+            Map<Block, Double> blockWeights,
+            List<TagKey<Block>> blockTags,
+            Set<ResourceLocation> structureIds,
+            Set<TagKey<Structure>> structureTags,
+            double structureBaseScore,
+            List<EntityConfig.AttrMod> attributeModifiers,
+            List<EntityConfig.EffectDef> potionEffects,
+            String dominanceTitle,
+            String dominanceSlogan,
+            String dominanceSound
+    ) {
         this.id = id;
         this.index = index;
         this.nameTranslationKey = nameTranslationKey;
@@ -78,6 +110,9 @@ public final class FactionDefinition {
         this.structureBaseScore = structureBaseScore > 0.0 ? structureBaseScore : 500.0;
         this.attributeModifiers = attributeModifiers != null ? List.copyOf(attributeModifiers) : List.of();
         this.potionEffects = potionEffects != null ? List.copyOf(potionEffects) : List.of();
+        this.dominanceTitle = dominanceTitle;
+        this.dominanceSlogan = dominanceSlogan;
+        this.dominanceSound = dominanceSound;
     }
 
     public ResourceLocation id() { return id; }
@@ -92,6 +127,37 @@ public final class FactionDefinition {
     public Set<ResourceLocation> structureIds() { return structureIds; }
     public Set<TagKey<Structure>> structureTags() { return structureTags; }
     public double structureBaseScore() { return structureBaseScore; }
+
+    public String dominanceTitle() {
+        if (dominanceTitle != null && !dominanceTitle.isEmpty()) return dominanceTitle;
+        if (isCivilization()) return "§b【地缘易帜 · 文明复兴】";
+        if (isAdventure()) return "§4【地缘易帜 · 铁血征服】";
+        if (id.getPath().contains("fungal") || id.getPath().contains("spore")) return "§5【地缘易帜 · 猩红同化】";
+        return "§6【地缘易帜 · " + getDisplayName() + "】";
+    }
+
+    public String dominanceSlogan() {
+        if (dominanceSlogan != null && !dominanceSlogan.isEmpty()) return dominanceSlogan;
+        if (isCivilization()) return "§f烽燧重燃，人类的意志重铸这片大地的秩序。";
+        if (isAdventure()) return "§6掠夺者的战角撕裂长空……残存荒野已沦为劫掠要塞！";
+        if (id.getPath().contains("fungal") || id.getPath().contains("spore")) return "§d菌丝吞噬残骸……旧日秩序在母巢脉动中彻底沦陷！";
+        return "§e新的霸权已在这片大地确立绝对统治。";
+    }
+
+    public String dominanceSound() {
+        if (dominanceSound != null && !dominanceSound.isEmpty()) return dominanceSound;
+        if (isCivilization()) return "minecraft:ui.toast.challenge_complete";
+        if (isAdventure()) return "minecraft:event.raid.horn";
+        if (id.getPath().contains("fungal") || id.getPath().contains("spore")) return "minecraft:entity.warden.emerge";
+        return "minecraft:event.raid.horn";
+    }
+
+    public String getDisplayName() {
+        if (isCivilization()) return "文明派系";
+        if (isAdventure()) return "灾厄派系";
+        if (id.getPath().contains("fungal") || id.getPath().contains("spore")) return "感染派系";
+        return id.getPath();
+    }
 
     public boolean hasStructures() {
         return !structureIds.isEmpty() || !structureTags.isEmpty();
@@ -119,15 +185,9 @@ public final class FactionDefinition {
     public boolean isWhitelistedEntity(LivingEntity entity) {
         if (entity == null) return false;
         EntityType<?> type = entity.getType();
-
-        if (entityWhitelistTypes.contains(type)) {
-            return true;
-        }
-
+        if (entityWhitelistTypes.contains(type)) return true;
         for (TagKey<EntityType<?>> tag : entityWhitelistTags) {
-            if (type.is(tag)) {
-                return true;
-            }
+            if (type.is(tag)) return true;
         }
 
         // 文明派系默认 fallback: 玩家、村民、铁傀儡、以及非怪物
@@ -151,25 +211,35 @@ public final class FactionDefinition {
         return false;
     }
 
-    /** 查询指定方块在本派系中的危险分权重，0.0 表示无分 */
+    /** 是否有任意危险方块或标签 */
+    public boolean hasAnyBlocks() {
+        return !blockWeights.isEmpty() || !blockTags.isEmpty();
+    }
+
+    /** 检查方块是否属于本派系的危险方块 */
+    public boolean hasBlockWeight(Block block) {
+        if (block == null) return false;
+        if (blockWeights.containsKey(block)) return true;
+        for (TagKey<Block> tag : blockTags) {
+            if (BuiltInRegistries.BLOCK.getHolder(BuiltInRegistries.BLOCK.getResourceKey(block).orElse(null))
+                    .map(h -> h.is(tag)).orElse(false)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 获取方块对应的分值权重，若不属于本派系返回 0.0 */
     public double getBlockWeight(Block block) {
         if (block == null) return 0.0;
         Double w = blockWeights.get(block);
         if (w != null) return w;
-
         for (TagKey<Block> tag : blockTags) {
-            if (BuiltInRegistries.BLOCK.wrapAsHolder(block).is(tag)) {
-                return 1.0; // 标签默认权重 1.0
+            if (BuiltInRegistries.BLOCK.getHolder(BuiltInRegistries.BLOCK.getResourceKey(block).orElse(null))
+                    .map(h -> h.is(tag)).orElse(false)) {
+                return 1.0;
             }
         }
         return 0.0;
-    }
-
-    public boolean hasBlockWeight(Block block) {
-        return getBlockWeight(block) > 0.0;
-    }
-
-    public boolean hasAnyBlocks() {
-        return !blockWeights.isEmpty() || !blockTags.isEmpty();
     }
 }

@@ -51,7 +51,10 @@ public final class FactionRegistry {
             Set.of(),
             0.0,
             List.of(),
-            List.of()
+            List.of(),
+            "§b【地缘易帜 · 文明复兴】",
+            "§f烽燧重燃，人类的意志重铸这片大地的秩序。",
+            "minecraft:ui.toast.challenge_complete"
     );
 
     public static final FactionDefinition DEFAULT_ADVENTURE = new FactionDefinition(
@@ -73,7 +76,10 @@ public final class FactionRegistry {
             Set.of(),
             500.0,
             List.of(),
-            List.of()
+            List.of(),
+            "§4【地缘易帜 · 铁血征服】",
+            "§6掠夺者的号角撕裂长空……残存荒野已沦为劫掠要塞！",
+            "minecraft:event.raid.horn"
     );
 
     private static final List<FactionDefinition> INDEX_TO_FACTION = new ArrayList<>();
@@ -251,6 +257,16 @@ public final class FactionRegistry {
                         ? root.get("structure_base_score").getAsDouble()
                         : 500.0;
 
+                String domTitle = null;
+                String domSlogan = null;
+                String domSound = null;
+                if (root.has("dominance_broadcast") && root.get("dominance_broadcast").isJsonObject()) {
+                    JsonObject bcast = root.getAsJsonObject("dominance_broadcast");
+                    if (bcast.has("title")) domTitle = bcast.get("title").getAsString();
+                    if (bcast.has("slogan")) domSlogan = bcast.get("slogan").getAsString();
+                    if (bcast.has("sound")) domSound = bcast.get("sound").getAsString();
+                }
+
                 FactionDefinition def = new FactionDefinition(
                         factionId,
                         nextIndex++,
@@ -267,7 +283,10 @@ public final class FactionRegistry {
                         structureTags,
                         structureBaseScore,
                         attrs,
-                        effects
+                        effects,
+                        domTitle,
+                        domSlogan,
+                        domSound
                 );
 
                 INDEX_TO_FACTION.add(def);
