@@ -35,8 +35,8 @@ public class AdventureSuppressorBlockEntity extends BlockEntity implements GeoBl
 
     /** 剩余生效 tick（0 = 无时间） */
     private int timerTicks = 0;
-    /** 距离下次压制动作的 tick */
-    private int suppressCooldown = 0;
+    /** 距离下次压制动作的 tick（初始为 100 ticks，防止玩家通过快速放置/拆卸刷压制脉冲 M-03） */
+    private int suppressCooldown = 100;
     /** 累积脉冲计数：驱动由内向外的同心圆波前扩散（阵地持久战 1~2 分钟） */
     private int pulseCount = 0;
     /** 本方块贡献的压制量（压缩区块坐标 long → 派系压制数组），用于释放回弹 */

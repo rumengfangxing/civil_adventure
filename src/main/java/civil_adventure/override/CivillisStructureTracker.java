@@ -66,66 +66,81 @@ public final class CivillisStructureTracker {
      * 查询指定区块位置存在的所有尚未肃清的派系冒险结构。
      */
     public static List<ActiveStructure> getActiveStructures(ServerLevel level, int cx, int cz) {
-        List<StructureStart> starts = level.structureManager().startsForStructure(new ChunkPos(cx, cz), s -> true);
-        if (starts == null || starts.isEmpty()) return List.of();
-
         List<ActiveStructure> result = new ArrayList<>();
-        for (StructureStart start : starts) {
-            if (start == null || !start.isValid()) continue;
+        List<StructureStart> starts = level.structureManager().startsForStructure(new ChunkPos(cx, cz), s -> true);
+        if (starts != null && !starts.isEmpty()) {
+            for (StructureStart start : starts) {
+                if (start == null || !start.isValid()) continue;
 
-            BoundingBox box = start.getBoundingBox();
-            if (cx < (box.minX() >> 4) || cx > (box.maxX() >> 4) ||
-                cz < (box.minZ() >> 4) || cz > (box.maxZ() >> 4)) {
-                continue;
-            }
+                BoundingBox box = start.getBoundingBox();
+                if (cx < (box.minX() >> 4) || cx > (box.maxX() >> 4) ||
+                    cz < (box.minZ() >> 4) || cz > (box.maxZ() >> 4)) {
+                    continue;
+                }
 
-            FactionDefinition faction = getFactionForStructure(level, start.getStructure());
-            if (faction == null) continue;
+                FactionDefinition faction = getFactionForStructure(level, start.getStructure());
+                if (faction == null) continue;
 
-            long rootKey = ChunkCoordPacker.pack(start.getChunkPos().x, start.getChunkPos().z);
+                long rootKey = ChunkCoordPacker.pack(start.getChunkPos().x, start.getChunkPos().z);
 
-            // 检查是否已被持久化肃清
-            if (CleansedStructureStorage.get(level).isCleansed(rootKey)) {
-                continue;
-            }
+                // 检查是否已被持久化肃清
+                if (CleansedStructureStorage.get(level).isCleansed(rootKey)) {
+                    continue;
+                }
 
-            double defaultBase = faction.structureBaseScore();
-            double remaining = getRemainingScore(level, rootKey, defaultBase);
-            if (remaining > 0.0) {
-                // 计算结构所覆盖的区块总数，分摊基础分，避免多区块大结构总分倍增膨胀
-                int minXChunk = box.minX() >> 4;
-                int maxXChunk = box.maxX() >> 4;
-                int minZChunk = box.minZ() >> 4;
-                int maxZChunk = box.maxZ() >> 4;
-                int chunkCount = Math.max(1, (maxXChunk - minXChunk + 1) * (maxZChunk - minZChunk + 1));
-                double perChunkScore = remaining / chunkCount;
-                result.add(new ActiveStructure(rootKey, faction, perChunkScore));
+                double defaultBase = faction.structureBaseScore();
+                double remaining = getRemainingScore(level, rootKey, defaultBase);
+                if (remaining > 0.0) {
+                    // 计算结构所覆盖的区块总数，分摊基础分，避免多区块大结构总分倍增膨胀
+                    int minXChunk = box.minX() >> 4;
+                    int maxXChunk = box.maxX() >> 4;
+                    int minZChunk = box.minZ() >> 4;
+                    int maxZChunk = box.maxZ() >> 4;
+                    int chunkCount = Math.max(1, (maxXChunk - minXChunk + 1) * (maxZChunk - minZChunk + 1));
+                    double perChunkScore = remaining / chunkCount;
+                    result.add(new ActiveStructure(rootKey, faction, perChunkScore));
+                }
             }
         }
 
         // 叠加结构脱离式自定义城镇与据点 (CustomTerritoryStorage)
-        List<civil_adventure.siege.CustomTerritoryRecord> customTowns = civil_adventure.siege.CustomTerritoryStorage.get(level).getCoveringChunk(cx, cz);
-        for (civil_adventure.siege.CustomTerritoryRecord rec : customTowns) {
-            FactionDefinition fac = FactionRegistry.getById(rec.factionId());
-            if (fac == null && rec.isHostile()) {
-                fac = FactionRegistry.DEFAULT_ADVENTURE;
-            }
-            if (fac == null) continue;
+        try {
+            List<civil_adventure.siege.CustomTerritoryRecord> customTowns = civil_adventure.siege.CustomTerritoryStorage.get(level).getCoveringChunk(cx, cz);
+            for (civil_adventure.siege.CustomTerritoryRecord rec : customTowns) {
+                FactionDefinition fac = FactionRegistry.getById(rec.factionId());
+                if (fac == null && rec.isHostile()) {
+                    fac = FactionRegistry.DEFAULT_ADVENTURE;
+                }
+                if (fac == null) continue;
 
-            long customRootKey = ChunkCoordPacker.pack(rec.center().getX() >> 4, rec.center().getZ() >> 4);
-            if (CleansedStructureStorage.get(level).isCleansed(customRootKey)) {
-                continue;
-            }
+                // 使用 UUID 高低位异或并置最高符号位构造唯一 rootKey，防止与 ChunkCoordPacker 冲突，并支持同区块多自定义建筑
+                long customRootKey = (rec.id().getMostSignificantBits() ^ rec.id().getLeastSignificantBits()) | Long.MIN_VALUE;
+                if (CleansedStructureStorage.get(level).isCleansed(customRootKey)) {
+                    continue;
+                }
 
-            double remaining = getRemainingScore(level, customRootKey, rec.baseScore());
-            if (remaining > 0.0) {
-                int r = rec.radiusChunks();
-                int totalChunks = Math.max(1, (2 * r + 1) * (2 * r + 1));
-                result.add(new ActiveStructure(customRootKey, fac, remaining / totalChunks));
+                double remaining = getRemainingScore(level, customRootKey, rec.baseScore());
+                if (remaining > 0.0) {
+                    int r = rec.radiusChunks();
+                    int totalChunks = countCircularChunks(r);
+                    result.add(new ActiveStructure(customRootKey, fac, remaining / totalChunks));
+                }
             }
-        }
+        } catch (Exception ignored) {}
 
         return result;
+    }
+
+    private static int countCircularChunks(int r) {
+        if (r <= 0) return 1;
+        int count = 0;
+        int r2 = r * r;
+        for (int dx = -r; dx <= r; dx++) {
+            for (int dz = -r; dz <= r; dz++) {
+                if (dx * dx + dz * dz <= r2) count++;
+            }
+        }
+        return Math.max(1, count);
     }
 
     public static List<ActiveStructure> getActiveStructures(ServerLevel level, BlockPos pos) {

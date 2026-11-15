@@ -17,6 +17,10 @@ import java.util.Optional;
 
 /**
  * 突击生物召唤动作：支持多种位置模式（近压制器、质心、外围包围）、智能贴地与自动拉仇恨。
+ * 修复 C-03 & C-04：
+ * 1. 增加 level.isLoaded 检查，防止在未加载区块生成实体卡死服务端；
+ * 2. 支持 "perimeter" 外围环形突击；
+ * 3. 增强 "near_suppressor" / "at_coords" 坐标占位符解析与回退。
  */
 public class SpawnMobsAction implements SiegeAction {
 
@@ -34,7 +38,10 @@ public class SpawnMobsAction implements SiegeAction {
         ServerLevel level = ctx.level();
         JsonArray entityList = ctx.config().getAsJsonArray("entities");
 
-        BlockPos center = resolveSpawnCenter(ctx);
+        String loc = ctx.getString("location", "epicenter");
+        BlockPos center = resolveSpawnCenter(ctx, loc);
+        if (!level.isLoaded(center)) return;
+
         int radius = ctx.getInt("radius", 8);
         boolean autoAggro = ctx.getBoolean("auto_aggro", true);
 
@@ -49,9 +56,22 @@ public class SpawnMobsAction implements SiegeAction {
             EntityType<?> type = typeOpt.get();
 
             for (int i = 0; i < count; i++) {
-                int ox = center.getX() + (level.random.nextInt(radius * 2 + 1) - radius);
-                int oz = center.getZ() + (level.random.nextInt(radius * 2 + 1) - radius);
+                int ox, oz;
+                if ("perimeter".equalsIgnoreCase(loc)) {
+                    double angle = level.random.nextDouble() * Math.PI * 2.0;
+                    double ringDist = Math.max(16.0, ctx.radiusBlocks() * 0.75) + (level.random.nextDouble() - 0.5) * radius;
+                    ox = center.getX() + (int) Math.round(Math.cos(angle) * ringDist);
+                    oz = center.getZ() + (int) Math.round(Math.sin(angle) * ringDist);
+                } else {
+                    ox = center.getX() + (level.random.nextInt(radius * 2 + 1) - radius);
+                    oz = center.getZ() + (level.random.nextInt(radius * 2 + 1) - radius);
+                }
+
+                if (!level.isLoaded(new BlockPos(ox, center.getY(), oz))) continue;
+
                 int oy = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, ox, oz);
+                BlockPos spawnPos = new BlockPos(ox, oy, oz);
+                if (!level.isLoaded(spawnPos)) continue;
 
                 Entity entity = type.create(level);
                 if (entity != null) {
@@ -70,15 +90,31 @@ public class SpawnMobsAction implements SiegeAction {
         }
     }
 
-    private BlockPos resolveSpawnCenter(ActionContext ctx) {
-        String loc = ctx.getString("location", "epicenter");
-        if ("near_suppressor".equalsIgnoreCase(loc) || "at_coords".equalsIgnoreCase(loc)) {
-            double x = ctx.getDouble("x", ctx.epicenter().getX());
-            double y = ctx.getDouble("y", ctx.epicenter().getY());
-            double z = ctx.getDouble("z", ctx.epicenter().getZ());
-            return new BlockPos((int) x, (int) y, (int) z);
+    private BlockPos resolveSpawnCenter(ActionContext ctx, String loc) {
+        if ("near_suppressor".equalsIgnoreCase(loc) || "at_coords".equalsIgnoreCase(loc) || "custom".equalsIgnoreCase(loc)) {
+            double fallbackX = findPlaceholderCoord(ctx, "nearest_suppressor_x", ctx.epicenter().getX());
+            double fallbackY = findPlaceholderCoord(ctx, "nearest_suppressor_y", ctx.epicenter().getY());
+            double fallbackZ = findPlaceholderCoord(ctx, "nearest_suppressor_z", ctx.epicenter().getZ());
+
+            double x = ctx.getDouble("x", fallbackX);
+            double y = ctx.getDouble("y", fallbackY);
+            double z = ctx.getDouble("z", fallbackZ);
+            return new BlockPos((int) Math.round(x), (int) Math.round(y), (int) Math.round(z));
         }
         return ctx.epicenter();
+    }
+
+    private double findPlaceholderCoord(ActionContext ctx, String suffix, double fallback) {
+        if (ctx.placeholders() != null) {
+            for (var entry : ctx.placeholders().entrySet()) {
+                if (entry.getKey().endsWith(suffix)) {
+                    try {
+                        return Double.parseDouble(entry.getValue());
+                    } catch (NumberFormatException ignored) {}
+                }
+            }
+        }
+        return fallback;
     }
 
     private int parseCount(String countStr, ServerLevel level) {

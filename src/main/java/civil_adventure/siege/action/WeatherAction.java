@@ -34,12 +34,14 @@ public class WeatherAction implements SiegeAction {
         if (strikeLightning) {
             double x = ctx.getDouble("x", ctx.epicenter().getX());
             double z = ctx.getDouble("z", ctx.epicenter().getZ());
-            int y = level.getHeight(Heightmap.Types.MOTION_BLOCKING, (int) x, (int) z);
-
-            LightningBolt bolt = EntityType.LIGHTNING_BOLT.create(level);
-            if (bolt != null) {
-                bolt.moveTo(x, y, z);
-                level.addFreshEntity(bolt);
+            BlockPos targetPos = new BlockPos((int) Math.round(x), 64, (int) Math.round(z));
+            if (level.isLoaded(targetPos)) {
+                int y = level.getHeight(Heightmap.Types.MOTION_BLOCKING, targetPos.getX(), targetPos.getZ());
+                LightningBolt bolt = EntityType.LIGHTNING_BOLT.create(level);
+                if (bolt != null) {
+                    bolt.moveTo(x, y, z);
+                    level.addFreshEntity(bolt);
+                }
             }
         }
     }

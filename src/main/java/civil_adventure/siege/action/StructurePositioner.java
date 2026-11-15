@@ -10,6 +10,7 @@ import java.util.Random;
 /**
  * 结构智能空间定位算法器：
  * 提供前沿推进 (forward_expansion)、地表智能吸附 (surface_snap)、环形防卫圈 (radial_ring) 与平整地基快筛。
+ * 修复 C-04：全流程引入 isAreaLoaded 检查，杜绝跨越未加载区块引发的世界生成卡顿与死锁。
  */
 public final class StructurePositioner {
 
@@ -19,6 +20,11 @@ public final class StructurePositioner {
      * 智能计算结构最佳落点坐标
      */
     public static BlockPos resolvePosition(ActionContext ctx, BlockPos basePos, int width, int depth) {
+        ServerLevel level = ctx.level();
+        if (!level.isLoaded(basePos)) {
+            return null;
+        }
+
         String mode = ctx.getString("positioning.mode", "surface_snap");
 
         return switch (mode) {
@@ -30,6 +36,24 @@ public final class StructurePositioner {
     }
 
     /**
+     * 检查目标矩形范围内的所有区块是否均处于已加载状态
+     */
+    public static boolean isAreaLoaded(ServerLevel level, int minX, int minZ, int maxX, int maxZ) {
+        int minCX = minX >> 4;
+        int maxCX = maxX >> 4;
+        int minCZ = minZ >> 4;
+        int maxCZ = maxZ >> 4;
+        for (int cx = minCX; cx <= maxCX; cx++) {
+            for (int cz = minCZ; cz <= maxCZ; cz++) {
+                if (!level.getChunkSource().hasChunk(cx, cz)) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    /**
      * 模式 1：智能地表吸附 (surface_snap)
      * 调用原生 Heightmap.Types.MOTION_BLOCKING_NO_LEAVES，穿透树叶与高空，精确落于实体地表。
      */
@@ -37,6 +61,9 @@ public final class StructurePositioner {
         ServerLevel level = ctx.level();
         int x = pos.getX();
         int z = pos.getZ();
+        if (!isAreaLoaded(level, x - width / 2, z - depth / 2, x + width / 2, z + depth / 2)) {
+            return null;
+        }
         int y = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
         return new BlockPos(x, y, z);
     }
@@ -47,8 +74,11 @@ public final class StructurePositioner {
      */
     public static BlockPos resolveForwardExpansion(ActionContext ctx, BlockPos epicenter, int width, int depth) {
         ServerLevel level = ctx.level();
-        double targetX = ctx.getDouble("positioning.target_x", epicenter.getX());
-        double targetZ = ctx.getDouble("positioning.target_z", epicenter.getZ());
+        double fallbackX = findPlaceholderCoord(ctx, "nearest_suppressor_x", epicenter.getX());
+        double fallbackZ = findPlaceholderCoord(ctx, "nearest_suppressor_z", epicenter.getZ());
+
+        double targetX = ctx.getDouble("positioning.target_x", fallbackX);
+        double targetZ = ctx.getDouble("positioning.target_z", fallbackZ);
         double distance = ctx.getDouble("positioning.distance", 20.0);
 
         double dx = targetX - epicenter.getX();
@@ -96,6 +126,19 @@ public final class StructurePositioner {
         return findFlatGroundNear(level, targetX, targetZ, width, depth, 10);
     }
 
+    private static double findPlaceholderCoord(ActionContext ctx, String suffix, double fallback) {
+        if (ctx.placeholders() != null) {
+            for (var entry : ctx.placeholders().entrySet()) {
+                if (entry.getKey().endsWith(suffix)) {
+                    try {
+                        return Double.parseDouble(entry.getValue());
+                    } catch (NumberFormatException ignored) {}
+                }
+            }
+        }
+        return fallback;
+    }
+
     /**
      * 智能寻找平整地基：在中心点附近搜索高差 <= 2 的平整区域
      */
@@ -110,6 +153,10 @@ public final class StructurePositioner {
         for (int i = 0; i < 8; i++) {
             int testX = centerX + (i == 0 ? 0 : RANDOM.nextInt(searchRange * 2 + 1) - searchRange);
             int testZ = centerZ + (i == 0 ? 0 : RANDOM.nextInt(searchRange * 2 + 1) - searchRange);
+
+            if (!isAreaLoaded(level, testX - halfW, testZ - halfD, testX + halfW, testZ + halfD)) {
+                continue;
+            }
 
             int yCenter = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, testX, testZ);
             int yMin = yCenter;
@@ -135,6 +182,14 @@ public final class StructurePositioner {
             }
         }
 
-        return bestPos != null ? bestPos : new BlockPos(centerX, level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, centerX, centerZ), centerZ);
+        if (bestPos != null) {
+            return bestPos;
+        }
+
+        if (isAreaLoaded(level, centerX - halfW, centerZ - halfD, centerX + halfW, centerZ + halfD)) {
+            return new BlockPos(centerX, level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, centerX, centerZ), centerZ);
+        }
+
+        return null;
     }
 }

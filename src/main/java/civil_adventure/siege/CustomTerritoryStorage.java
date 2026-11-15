@@ -53,8 +53,12 @@ public class CustomTerritoryStorage extends SavedData {
     }
 
     public synchronized void addTerritory(CustomTerritoryRecord record) {
+        String key = record.name().toLowerCase(Locale.ROOT);
+        UUID oldId = territoriesByName.put(key, record.id());
+        if (oldId != null && !oldId.equals(record.id())) {
+            territoriesById.remove(oldId);
+        }
         territoriesById.put(record.id(), record);
-        territoriesByName.put(record.name().toLowerCase(Locale.ROOT), record.id());
         setDirty();
     }
 

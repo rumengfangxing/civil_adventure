@@ -435,16 +435,18 @@ public class AdventureScoreService {
                 continue;
             }
 
-            boolean hasEffectiveDanger = false;
-            for (int i = 1; i < eff.length; i++) {
-                if (eff[i] >= 0.5f) {
-                    hasEffectiveDanger = true;
+            boolean hasEffectiveTerritory = false;
+            for (int i = 0; i < eff.length; i++) {
+                // 索引 0 (civil:civilization) 仅当存在自定义城镇或高分据点 (>= 5.0f) 时纳入聚类，避免普通零散方块全图扩散
+                float threshold = (i == 0) ? 5.0f : 0.5f;
+                if (eff[i] >= threshold) {
+                    hasEffectiveTerritory = true;
                     break;
                 }
             }
 
-            // 核心机制：宏观领地聚类必须仅由【实质性危险区块】发起连通！
-            if (hasEffectiveDanger) {
+            // 核心机制：宏观领地聚类必须仅由【实质性领地/危险区块】发起连通！
+            if (hasEffectiveTerritory) {
                 effectiveMap.put(key, eff);
             }
         }
@@ -586,6 +588,7 @@ public class AdventureScoreService {
         Set<Long> processedStructures = new HashSet<>();
         boolean anyStructureReduced = false;
         int ceilR = (int) Math.ceil(waveRadius);
+        double actualTotalDeducted = 0.0;
 
         for (int dx = -ceilR; dx <= ceilR; dx++) {
             for (int dz = -ceilR; dz <= ceilR; dz++) {
@@ -609,8 +612,10 @@ public class AdventureScoreService {
                     double structTotal = CivillisStructureTracker.getRemainingScore(level, as.rootKey(), as.faction().structureBaseScore());
                     if (structTotal > 0.0) {
                         double reduction = (structTotal * percent + fixed) * focusMultiplier;
+                        double actualReduction = Math.min(reduction, structTotal);
                         CivillisStructureTracker.reduceStructureScore(level, as.rootKey(), reduction, as.faction().structureBaseScore());
                         anyStructureReduced = true;
+                        actualTotalDeducted += actualReduction;
                         CivilAdventureMod.LOGGER.debug("[civil_adventure][Step 7/Suppression] 压制核心削减结构基础分: 结构根 {} | 削减量: {} | 归属派系: {}",
                                 as.rootKey(), String.format("%.1f", reduction), as.faction().id());
                     }
@@ -643,6 +648,7 @@ public class AdventureScoreService {
 
                     alreadySupp[i] = curSupp + amount;
                     addedThisChunk[i] = amount;
+                    actualTotalDeducted += amount;
                     hasAdded = true;
                 }
 
@@ -661,7 +667,7 @@ public class AdventureScoreService {
             rebuildClusters(level);
             MacroCluster cluster = getClusterAt(level, pos);
             if (cluster != null && cluster.hasDominance() && cluster.getDominantIndex() > 0) {
-                float totalDeducted = (float) (fixed * (addedSuppressions.size() + (anyStructureReduced ? 2 : 0)));
+                float totalDeducted = (float) actualTotalDeducted;
                 getNodeManager(dim).onThreatDeducted(level, cluster, totalDeducted);
             }
         }

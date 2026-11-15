@@ -21,6 +21,12 @@ public class GeoBlockProbe implements SpatialProbe {
     public ProbeResult execute(String probeId, ProbeContext context) {
         ProbeResult result = new ProbeResult(probeId);
         BlockPos center = context.epicenter();
+        if (!context.level().isLoaded(center)) {
+            result.put("surface_y", center.getY());
+            result.put("light_level", 0);
+            result.put("matched_blocks", 0);
+            return result;
+        }
 
         int surfaceY = context.level().getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, center.getX(), center.getZ());
         BlockPos surfacePos = new BlockPos(center.getX(), surfaceY, center.getZ());
@@ -30,7 +36,7 @@ public class GeoBlockProbe implements SpatialProbe {
         result.put("light_level", light);
 
         String targetBlock = context.getString("block", null);
-        int sampleRadius = context.getInt("sample_radius", 8);
+        int sampleRadius = Math.min(32, context.getInt("sample_radius", 8));
         int matchCount = 0;
 
         if (targetBlock != null) {
@@ -45,6 +51,7 @@ public class GeoBlockProbe implements SpatialProbe {
             // 采样地表方块
             for (int x = startX; x <= endX; x += 2) {
                 for (int z = startZ; z <= endZ; z += 2) {
+                    if (!context.level().isLoaded(new BlockPos(x, center.getY(), z))) continue;
                     int y = context.level().getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
                     BlockPos p = new BlockPos(x, y - 1, z);
                     if (context.level().getBlockState(p).is(expectedBlock)) {

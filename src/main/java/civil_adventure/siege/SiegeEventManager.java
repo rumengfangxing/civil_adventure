@@ -28,6 +28,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * 攻城事件总管与加载器：
  * 负责从数据包载入 data/<ns>/adventure_siege_events/*.json，并在领地触发时执行完整的
  * 探针测量 -> 占位符展开 -> 条件过滤器校验 -> 动作流水线拼装执行。
+ * 修复 M-01：使用 HostileTerritoryNode 实例级冷却隔离，支持 interval_ticks 动态周期匹配。
  */
 public class SiegeEventManager extends SimpleJsonResourceReloadListener {
 
@@ -78,14 +79,20 @@ public class SiegeEventManager extends SimpleJsonResourceReloadListener {
                 continue;
             }
 
-            // 2. 独立冷却校验
-            Long cdEnd = EVENT_COOLDOWNS.get(def.getId());
-            if (cdEnd != null && currentTick < cdEnd) {
-                continue;
+            // 2. 独立冷却校验（优先使用节点级冷却，彻底解决跨领地与跨存档冷却污染 M-01）
+            if (node != null) {
+                if (node.isEventOnCooldown(def.getId(), currentTick)) {
+                    continue;
+                }
+            } else {
+                Long cdEnd = EVENT_COOLDOWNS.get(def.getId());
+                if (cdEnd != null && currentTick < cdEnd) {
+                    continue;
+                }
             }
 
-            // 3. 触发器匹配
-            if (!matchTrigger(def, triggerType, triggerValue)) {
+            // 3. 触发器匹配 (支持 interval_ticks 动态周期 M-04)
+            if (!matchTrigger(def, triggerType, triggerValue, currentTick)) {
                 continue;
             }
 
@@ -137,7 +144,11 @@ public class SiegeEventManager extends SimpleJsonResourceReloadListener {
             // 7. 设置独立冷却
             long cdDuration = getCooldownTicks(def);
             if (cdDuration > 0) {
-                EVENT_COOLDOWNS.put(def.getId(), currentTick + cdDuration);
+                if (node != null) {
+                    node.setEventCooldown(def.getId(), currentTick + cdDuration);
+                } else {
+                    EVENT_COOLDOWNS.put(def.getId(), currentTick + cdDuration);
+                }
             }
 
             anyExecuted = true;
@@ -146,7 +157,7 @@ public class SiegeEventManager extends SimpleJsonResourceReloadListener {
         return anyExecuted;
     }
 
-    private static boolean matchTrigger(SiegeEventDefinition def, String triggerType, float triggerValue) {
+    private static boolean matchTrigger(SiegeEventDefinition def, String triggerType, float triggerValue, long currentTick) {
         for (JsonObject trg : def.getTriggers()) {
             String type = trg.has("type") ? trg.get("type").getAsString() : "";
             if (type.equalsIgnoreCase(triggerType)) {
@@ -156,6 +167,15 @@ public class SiegeEventManager extends SimpleJsonResourceReloadListener {
                 } else if ("threat_deducted".equalsIgnoreCase(type)) {
                     float minDrop = trg.has("min_drop") ? trg.get("min_drop").getAsFloat() : 1.0f;
                     if (triggerValue >= minDrop) return true;
+                } else if ("interval_pulse".equalsIgnoreCase(type)) {
+                    // 支持 interval_ticks 动态周期 (默认 1200 ticks)
+                    if (trg.has("interval_ticks")) {
+                        long intervalTicks = Math.max(1200L, trg.get("interval_ticks").getAsLong());
+                        if ((currentTick % intervalTicks) >= 1200L) {
+                            return false;
+                        }
+                    }
+                    return true;
                 } else {
                     return true;
                 }

@@ -1,6 +1,10 @@
 package civil_adventure.siege;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.resources.ResourceLocation;
+
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 敌对领地虚拟核心节点（Hostile Territory Node）。
@@ -9,10 +13,11 @@ import net.minecraft.core.BlockPos;
  * - 领地阶位 (Tier 1 ~ 3)
  * - 警戒张力值 (Alert Tension, 0.0 ~ 100.0%)
  * - 攻城反扑防抖锁死计时器 (Debounce Lockout)
+ * - 节点级事件独立冷却表 (Event Cooldowns)
  */
 public class HostileTerritoryNode {
 
-    private final int clusterId;
+    private int clusterId;
     private BlockPos epicenter;
     private byte factionIndex;
     private int tier = 1;
@@ -22,12 +27,19 @@ public class HostileTerritoryNode {
     private long lockoutUntilTick = 0L;
     private long lastDeductionTick = 0L;
 
+    // 节点级事件独立冷却表，防止全局静态 Map 造成的跨领地/跨存档污染
+    private final Map<ResourceLocation, Long> eventCooldowns = new ConcurrentHashMap<>();
+
     public HostileTerritoryNode(int clusterId, BlockPos epicenter, byte factionIndex, float initialScore) {
         this.clusterId = clusterId;
         this.epicenter = epicenter;
         this.factionIndex = factionIndex;
         this.threatScore = initialScore;
         recalculateTier();
+    }
+
+    public synchronized void updateClusterId(int newClusterId) {
+        this.clusterId = newClusterId;
     }
 
     public synchronized void updateState(BlockPos newEpicenter, byte newFactionIdx, float newScore) {
@@ -57,14 +69,11 @@ public class HostileTerritoryNode {
     public synchronized boolean onScoreDeducted(float deductedScore, long currentTick, float multiplier) {
         this.lastDeductionTick = currentTick;
         if (isLockedOut(currentTick)) {
-            return false; // 处于 3~5 分钟防抖锁死期，不触发连击灭顶
+            return false; // 处于防抖锁死期，不触发连击灭顶
         }
 
-        this.alertTension += (deductedScore * multiplier);
-        if (this.alertTension >= 100.0f) {
-            return true;
-        }
-        return false;
+        this.alertTension = Math.min(100.0f, this.alertTension + (deductedScore * multiplier));
+        return this.alertTension >= 100.0f;
     }
 
     /**
@@ -75,12 +84,31 @@ public class HostileTerritoryNode {
         this.lockoutUntilTick = currentTick + lockoutDurationTicks;
     }
 
+    public synchronized void tickDecay(long currentTick) {
+        if (this.alertTension > 0.0f && (currentTick - this.lastDeductionTick) > 200L) {
+            this.alertTension = Math.max(0.0f, this.alertTension - 0.5f);
+        }
+    }
+
     public synchronized boolean isLockedOut(long currentTick) {
         return currentTick < lockoutUntilTick;
     }
 
     public synchronized long getRemainingLockoutTicks(long currentTick) {
         return Math.max(0L, lockoutUntilTick - currentTick);
+    }
+
+    public boolean isEventOnCooldown(ResourceLocation eventId, long currentTick) {
+        Long cdEnd = eventCooldowns.get(eventId);
+        if (cdEnd != null && cdEnd - currentTick > 720000L) { // 存档时间回跳防护
+            eventCooldowns.remove(eventId);
+            return false;
+        }
+        return cdEnd != null && currentTick < cdEnd;
+    }
+
+    public void setEventCooldown(ResourceLocation eventId, long cooldownEndTick) {
+        eventCooldowns.put(eventId, cooldownEndTick);
     }
 
     // ── Getters ──

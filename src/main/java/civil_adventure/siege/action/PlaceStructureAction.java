@@ -10,6 +10,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.Mirror;
 import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructurePlaceSettings;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager;
@@ -19,6 +20,9 @@ import java.util.Optional;
 /**
  * 原生高性能小结构放置动作：
  * 完全替代并优于 /place 指令：直接走 NBT 模板引擎，配合智能地势吸附、前沿推进与地缘威胁分直接注入。
+ * 修复 C-04 & W-01：
+ * 1. 使用 template.getBoundingBox 获取旋转后的精确包围盒并校验全部覆盖区块已加载；
+ * 2. 植被清理按旋转后的真实包围盒执行，避免偏向固定象限导致的树木穿模。
  */
 public class PlaceStructureAction implements SiegeAction {
 
@@ -46,12 +50,14 @@ public class PlaceStructureAction implements SiegeAction {
 
         StructureTemplate template = templateOpt.get();
         Vec3i size = template.getSize();
+        if (size.getX() <= 0 || size.getY() <= 0 || size.getZ() <= 0) return;
 
         // 1. 调用智能定位算法
         BlockPos basePos = ctx.epicenter();
         BlockPos finalPos = StructurePositioner.resolvePosition(ctx, basePos, size.getX(), size.getZ());
+        if (finalPos == null) return;
 
-        // 2. 配置放置参数
+        // 2. 配置放置参数与旋转
         StructurePlaceSettings settings = new StructurePlaceSettings();
         String rotStr = ctx.getString("settings.rotation", "none");
         Rotation rotation = switch (rotStr.toLowerCase()) {
@@ -71,16 +77,23 @@ public class PlaceStructureAction implements SiegeAction {
         boolean includeEntities = ctx.getBoolean("settings.include_entities", true);
         settings.setIgnoreEntities(!includeEntities);
 
-        // 3. 可选：平整清理地表杂草与树叶
-        boolean clearVegetation = ctx.getBoolean("settings.clear_vegetation", true);
-        if (clearVegetation) {
-            clearVegetationBox(level, finalPos, size.getX(), size.getY(), size.getZ());
+        // 3. 计算旋转后的精确包围盒，并校验覆盖的所有区块是否均已加载 (C-04)
+        BoundingBox rotatedBox = template.getBoundingBox(settings, finalPos);
+        if (!StructurePositioner.isAreaLoaded(level, rotatedBox.minX(), rotatedBox.minZ(), rotatedBox.maxX(), rotatedBox.maxZ())) {
+            CivilAdventureMod.LOGGER.debug("[civil_adventure][SiegeAction] 目标区域未完全加载，跳过结构放置: {}", templateLoc);
+            return;
         }
 
-        // 4. 真正放置结构
+        // 4. 按真实旋转包围盒清理地表杂草与树叶 (W-01)
+        boolean clearVegetation = ctx.getBoolean("settings.clear_vegetation", true);
+        if (clearVegetation) {
+            clearVegetationBox(level, rotatedBox);
+        }
+
+        // 5. 真正放置结构
         boolean placed = template.placeInWorld(level, finalPos, finalPos, settings, level.random, 2);
 
-        // 5. 将该结构注册至地缘威胁分系统（通过结构脱离式 CustomTerritoryStorage 自动接入）
+        // 6. 将该结构注册至地缘威胁分系统（通过结构脱离式 CustomTerritoryStorage 自动接入）
         if (placed) {
             double threatScore = ctx.getDouble("track_threat_score", 0.0);
             if (threatScore > 0.0) {
@@ -90,7 +103,7 @@ public class PlaceStructureAction implements SiegeAction {
                 int rChunks = Math.max(1, (Math.max(size.getX(), size.getZ()) + 15) / 16);
                 civil_adventure.siege.CustomTerritoryRecord rec = new civil_adventure.siege.CustomTerritoryRecord(
                         java.util.UUID.randomUUID(),
-                        "Placed_" + templateLoc.getPath(),
+                        "Placed_" + templateLoc.getPath() + "_" + finalPos.getX() + "_" + finalPos.getZ(),
                         factionId,
                         finalPos,
                         rChunks,
@@ -105,12 +118,13 @@ public class PlaceStructureAction implements SiegeAction {
         }
     }
 
-    private void clearVegetationBox(ServerLevel level, BlockPos min, int sizeX, int sizeY, int sizeZ) {
-        for (int x = 0; x < sizeX; x++) {
-            for (int z = 0; z < sizeZ; z++) {
-                for (int y = 0; y < Math.min(sizeY, 4); y++) {
-                    BlockPos p = min.offset(x, y, z);
-                    BlockState s = level.getBlockState(p);
+    private void clearVegetationBox(ServerLevel level, BoundingBox box) {
+        BlockPos.MutableBlockPos mpos = new BlockPos.MutableBlockPos();
+        for (int x = box.minX(); x <= box.maxX(); x++) {
+            for (int z = box.minZ(); z <= box.maxZ(); z++) {
+                for (int y = box.minY(); y <= Math.min(box.maxY(), box.minY() + 4); y++) {
+                    mpos.set(x, y, z);
+                    BlockState s = level.getBlockState(mpos);
                     if (s.is(net.minecraft.tags.BlockTags.FLOWERS) ||
                         s.is(net.minecraft.tags.BlockTags.LEAVES) ||
                         s.is(Blocks.GRASS) ||
@@ -118,7 +132,7 @@ public class PlaceStructureAction implements SiegeAction {
                         s.is(Blocks.FERN) ||
                         s.is(Blocks.LARGE_FERN) ||
                         s.is(Blocks.DEAD_BUSH)) {
-                        level.setBlock(p, Blocks.AIR.defaultBlockState(), 2);
+                        level.setBlock(mpos, Blocks.AIR.defaultBlockState(), 2);
                     }
                 }
             }
