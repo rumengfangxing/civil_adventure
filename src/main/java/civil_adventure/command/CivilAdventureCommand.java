@@ -9,6 +9,7 @@ import civil_adventure.faction.FactionRegistry;
 import civil_adventure.federation.FederationRecord;
 import civil_adventure.federation.FederationStorage;
 import civil_adventure.federation.TownHallRecord;
+import civil_adventure.network.AdventureNotificationPayload;
 import civil_adventure.score.AdventureScoreService;
 import civil_adventure.siege.CustomTerritoryRecord;
 import civil_adventure.siege.HostileTerritoryNode;
@@ -141,6 +142,13 @@ public class CivilAdventureCommand {
                     // 8. 诊断快照全量导出 (Dump to file for Review Package)
                     .then(Commands.literal("dump")
                         .executes(ctx -> debugDump(ctx.getSource())))
+                    // 9. 顶部 HUD 横幅预览测试
+                    .then(Commands.literal("hud")
+                        .executes(ctx -> debugHud(ctx.getSource(), "地缘更迭 · 感染派系", "异化扩散：该区域已落入【感染派系】控制之下", 0xD055FF))
+                        .then(Commands.argument("title", StringArgumentType.string())
+                            .executes(ctx -> debugHud(ctx.getSource(), StringArgumentType.getString(ctx, "title"), "", 0xFFAA00))
+                            .then(Commands.argument("subtitle", StringArgumentType.string())
+                                .executes(ctx -> debugHud(ctx.getSource(), StringArgumentType.getString(ctx, "title"), StringArgumentType.getString(ctx, "subtitle"), 0xFFAA00)))))
                 )
         );
     }
@@ -611,6 +619,20 @@ public class CivilAdventureCommand {
             source.sendFailure(Component.literal("§c导出诊断快照失败: " + e.getMessage()));
             return 0;
         }
+    }
+
+    private static int debugHud(CommandSourceStack source, String title, String subtitle, int colorRgb) {
+        ServerPlayer player = source.getPlayer();
+        if (player == null) {
+            source.sendFailure(Component.literal("仅玩家可执行此调试指令"));
+            return 0;
+        }
+        CivilAdventureMod.CHANNEL.send(
+            net.minecraftforge.network.PacketDistributor.PLAYER.with(() -> player),
+            new AdventureNotificationPayload(title, subtitle, colorRgb, 95)
+        );
+        source.sendSuccess(() -> Component.literal("§a[调试] 已向客户端推送顶部 HUD 横幅通知。"), false);
+        return 1;
     }
 
     // ── 辅助检索工具方法 ──────────────────────────────────────────────────────

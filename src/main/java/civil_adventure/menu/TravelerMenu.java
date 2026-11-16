@@ -37,7 +37,7 @@ public class TravelerMenu extends AbstractContainerMenu {
 
     // 客户端渲染用缓存状态
     private int clientPoints = 0;
-    private final List<Integer> clientStocks = new ArrayList<>();
+    private final List<TravelerSyncPayload.SyncedTrade> clientTrades = new ArrayList<>();
     private boolean clientCompletedTriple = false;
 
     // 客户端构造器
@@ -50,27 +50,27 @@ public class TravelerMenu extends AbstractContainerMenu {
         super(CivilAdventureMod.TRAVELER_MENU.get(), containerId);
         this.traveler = traveler;
 
-        // Slot 0: 物资提交槽位 (位于界面中间下方)
-        this.addSlot(new Slot(this.inputContainer, 0, 114, 110) {
+        // Slot 0: 物资提交槽位 (位于右侧面板中段)
+        this.addSlot(new Slot(this.inputContainer, 0, 123, 114) {
             @Override
             public boolean mayPlace(ItemStack stack) {
                 return true;
             }
         });
 
-        // 玩家背包槽位 (9~35)
+        // 玩家背包槽位 (9~35)，位于右侧主功能区下方
         for (int r = 0; r < 3; ++r) {
             for (int c = 0; c < 9; ++c) {
-                this.addSlot(new Slot(playerInv, c + r * 9 + 9, 36 + c * 18, 142 + r * 18));
+                this.addSlot(new Slot(playerInv, c + r * 9 + 9, 123 + c * 18, 140 + r * 18));
             }
         }
 
         // 玩家快捷栏槽位 (0~8)
         for (int c = 0; c < 9; ++c) {
-            this.addSlot(new Slot(playerInv, c, 36 + c * 18, 200));
+            this.addSlot(new Slot(playerInv, c, 123 + c * 18, 198));
         }
 
-        // 初始化下发一次同步包
+        // 初始化下发一次完整同步包
         if (playerInv.player instanceof ServerPlayer sPlayer) {
             sPlayer.getServer().execute(this::sendSyncToClient);
         }
@@ -128,8 +128,8 @@ public class TravelerMenu extends AbstractContainerMenu {
         return clientPoints;
     }
 
-    public List<Integer> getClientStocks() {
-        return clientStocks;
+    public List<TravelerSyncPayload.SyncedTrade> getClientTrades() {
+        return clientTrades;
     }
 
     public boolean isClientCompletedTriple() {
@@ -138,8 +138,8 @@ public class TravelerMenu extends AbstractContainerMenu {
 
     public void updateClientState(TravelerSyncPayload pkt) {
         this.clientPoints = pkt.playerPoints;
-        this.clientStocks.clear();
-        this.clientStocks.addAll(pkt.tradeStocks);
+        this.clientTrades.clear();
+        this.clientTrades.addAll(pkt.trades);
         this.clientCompletedTriple = pkt.completedTriple;
     }
 
@@ -148,11 +148,11 @@ public class TravelerMenu extends AbstractContainerMenu {
         for (ServerPlayer p : net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer().getPlayerList().getPlayers()) {
             if (p.containerMenu == this) {
                 int pts = traveler.getPlayerPoints(p.getUUID());
-                List<Integer> stocks = new ArrayList<>();
+                List<TravelerSyncPayload.SyncedTrade> syncedTrades = new ArrayList<>();
                 for (TravelerEntity.ActiveTrade tr : traveler.getActiveTrades()) {
-                    stocks.add(tr.stock());
+                    syncedTrades.add(new TravelerSyncPayload.SyncedTrade(tr.result().copy(), tr.cost(), tr.stock()));
                 }
-                TravelerSyncPayload payload = new TravelerSyncPayload(traveler.getId(), pts, stocks, traveler.isCompletedTriple());
+                TravelerSyncPayload payload = new TravelerSyncPayload(traveler.getId(), pts, syncedTrades, traveler.isCompletedTriple());
                 CivilAdventureMod.CHANNEL.send(PacketDistributor.PLAYER.with(() -> p), payload);
                 break;
             }

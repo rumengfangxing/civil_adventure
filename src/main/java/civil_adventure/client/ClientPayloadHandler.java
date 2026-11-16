@@ -65,4 +65,16 @@ public class ClientPayloadHandler {
         });
         ctx.setPacketHandled(true);
     }
+
+    public static void handleAdventureNotification(civil_adventure.network.AdventureNotificationPayload payload, net.minecraftforge.network.NetworkEvent.Context ctx) {
+        ctx.enqueueWork(() -> {
+            civil_adventure.client.gui.DominanceHudOverlay.show(
+                payload.title(),
+                payload.subtitle(),
+                payload.colorRgb(),
+                payload.durationTicks()
+            );
+        });
+        ctx.setPacketHandled(true);
+    }
 }

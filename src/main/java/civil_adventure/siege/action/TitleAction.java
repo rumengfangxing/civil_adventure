@@ -1,13 +1,12 @@
 package civil_adventure.siege.action;
 
-import net.minecraft.network.chat.Component;
-import net.minecraft.network.protocol.game.ClientboundSetSubtitleTextPacket;
-import net.minecraft.network.protocol.game.ClientboundSetTitleTextPacket;
-import net.minecraft.network.protocol.game.ClientboundSetTitlesAnimationPacket;
+import civil_adventure.CivilAdventureMod;
+import civil_adventure.network.AdventureNotificationPayload;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraftforge.network.PacketDistributor;
 
 /**
- * 屏幕大标题警报动作：向领地内玩家展示带颜色的警告大标题与副标题。
+ * 屏幕事件警报动作：向领地内玩家展示顶部轻量级 HUD 横幅（替代遮挡视线的全屏大标题）。
  */
 public class TitleAction implements SiegeAction {
 
@@ -26,19 +25,20 @@ public class TitleAction implements SiegeAction {
         int fadeIn = ctx.getInt("fadeIn", 10);
         int stay = ctx.getInt("stay", 60);
         int fadeOut = ctx.getInt("fadeOut", 20);
+        int totalTicks = Math.max(40, fadeIn + stay + fadeOut);
 
-        Component title = Component.literal(titleStr);
-        Component subtitle = Component.literal(subStr);
+        // 清理旧格式符号
+        String cleanTitle = titleStr.replaceAll("§[0-9a-fk-or]", "");
+        String cleanSub = subStr.replaceAll("§[0-9a-fk-or]", "");
+
+        // 默认红色警告
+        int colorRgb = 0xE53935;
+
+        AdventureNotificationPayload payload = new AdventureNotificationPayload(cleanTitle, cleanSub, colorRgb, totalTicks);
 
         for (ServerPlayer player : ctx.level().players()) {
             if (ctx.cluster() == null || ctx.cluster().containsBlock(player.blockPosition())) {
-                player.connection.send(new ClientboundSetTitlesAnimationPacket(fadeIn, stay, fadeOut));
-                if (!titleStr.isEmpty()) {
-                    player.connection.send(new ClientboundSetTitleTextPacket(title));
-                }
-                if (!subStr.isEmpty()) {
-                    player.connection.send(new ClientboundSetSubtitleTextPacket(subtitle));
-                }
+                CivilAdventureMod.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), payload);
             }
         }
     }

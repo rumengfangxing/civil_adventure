@@ -222,6 +222,17 @@ public class CivilAdventureMod {
                 ctx.get().setPacketHandled(true);
             });
 
+        CHANNEL.registerMessage(id++, civil_adventure.network.AdventureNotificationPayload.class,
+            civil_adventure.network.AdventureNotificationPayload::write,
+            civil_adventure.network.AdventureNotificationPayload::read,
+            (pkt, ctx) -> {
+                net.minecraftforge.fml.DistExecutor.unsafeRunWhenOn(
+                    net.minecraftforge.api.distmarker.Dist.CLIENT,
+                    () -> () -> civil_adventure.client.ClientPayloadHandler.handleAdventureNotification(pkt, ctx.get())
+                );
+                ctx.get().setPacketHandled(true);
+            });
+
         MinecraftForge.EVENT_BUS.addListener(this::onAddReloadListeners);
         MinecraftForge.EVENT_BUS.addListener(this::onServerStarted);
         MinecraftForge.EVENT_BUS.addListener(this::onServerStopping);

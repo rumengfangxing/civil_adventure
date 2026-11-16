@@ -3,6 +3,7 @@ package civil_adventure.client;
 import civil_adventure.CivilAdventureMod;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.EntityRenderersEvent;
+import net.minecraftforge.client.event.RegisterGuiOverlaysEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 
@@ -27,6 +28,13 @@ public class ClientSetup {
                 CivilAdventureMod.TRAVELER_MENU.get(),
                 civil_adventure.client.gui.TravelerScreen::new
             );
+        });
+    }
+
+    @SubscribeEvent
+    public static void registerOverlays(RegisterGuiOverlaysEvent event) {
+        event.registerAboveAll("adventure_dominance_hud", (gui, guiGraphics, partialTick, width, height) -> {
+            civil_adventure.client.gui.DominanceHudOverlay.render(guiGraphics, width, height);
         });
     }
 
