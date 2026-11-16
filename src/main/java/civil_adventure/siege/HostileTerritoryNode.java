@@ -84,6 +84,14 @@ public class HostileTerritoryNode {
         this.lockoutUntilTick = currentTick + lockoutDurationTicks;
     }
 
+    public synchronized void setAlertTension(float tension) {
+        this.alertTension = Math.max(0.0f, Math.min(100.0f, tension));
+    }
+
+    public synchronized void resetLockout() {
+        this.lockoutUntilTick = 0L;
+    }
+
     public synchronized void tickDecay(long currentTick) {
         if (this.alertTension > 0.0f && (currentTick - this.lastDeductionTick) > 200L) {
             this.alertTension = Math.max(0.0f, this.alertTension - 0.5f);
