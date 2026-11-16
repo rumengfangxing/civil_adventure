@@ -23,6 +23,10 @@ public class ClientSetup {
                 CivilAdventureMod.TOWN_HALL_MENU.get(),
                 civil_adventure.client.gui.TownHallScreen::new
             );
+            net.minecraft.client.gui.screens.MenuScreens.register(
+                CivilAdventureMod.TRAVELER_MENU.get(),
+                civil_adventure.client.gui.TravelerScreen::new
+            );
         });
     }
 
@@ -31,5 +35,8 @@ public class ClientSetup {
         event.registerBlockEntityRenderer(
             CivilAdventureMod.SUPPRESSOR_BLOCK_ENTITY.get(),
             ctx -> new AdventureSuppressorBlockRenderer());
+        event.registerEntityRenderer(
+            CivilAdventureMod.TRAVELER_ENTITY.get(),
+            civil_adventure.client.renderer.TravelerRenderer::new);
     }
 }

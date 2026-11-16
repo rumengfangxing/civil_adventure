@@ -7,5 +7,7 @@
   "civil_adventure.faction.fungal.name": "感染派系",
   "block.civil_adventure.town_hall_monolith": "市政方碑",
   "gui.civil_adventure.town_hall.title": "市政方碑 - 城镇中心",
-  "gui.civil_adventure.federation.title": "联邦总署"
+  "gui.civil_adventure.federation.title": "联邦总署",
+  "entity.civil_adventure.traveler": "远方旅客",
+  "item.civil_adventure.traveler_token": "旅客欢呼信物"
 }

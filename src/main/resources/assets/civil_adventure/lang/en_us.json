@@ -7,5 +7,7 @@
   "civil_adventure.faction.fungal.name": "Fungal Infection Faction",
   "block.civil_adventure.town_hall_monolith": "Town Hall Monolith",
   "gui.civil_adventure.town_hall.title": "Town Hall Monolith",
-  "gui.civil_adventure.federation.title": "Federation Hall"
+  "gui.civil_adventure.federation.title": "Federation Hall",
+  "entity.civil_adventure.traveler": "Traveler",
+  "item.civil_adventure.traveler_token": "Traveler's Token of Acclaim"
 }

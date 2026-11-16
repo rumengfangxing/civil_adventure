@@ -72,6 +72,24 @@ public class CivilAdventureMod {
         DeferredRegister.create(ForgeRegistries.BLOCK_ENTITY_TYPES, MOD_ID);
     public static final DeferredRegister<net.minecraft.world.inventory.MenuType<?>> MENUS =
         DeferredRegister.create(ForgeRegistries.MENU_TYPES, MOD_ID);
+    public static final DeferredRegister<net.minecraft.world.entity.EntityType<?>> ENTITY_TYPES =
+        DeferredRegister.create(ForgeRegistries.ENTITY_TYPES, MOD_ID);
+
+    public static final RegistryObject<net.minecraft.world.entity.EntityType<civil_adventure.entity.TravelerEntity>> TRAVELER_ENTITY =
+        ENTITY_TYPES.register("traveler", () ->
+            net.minecraft.world.entity.EntityType.Builder.<civil_adventure.entity.TravelerEntity>of(
+                civil_adventure.entity.TravelerEntity::new, net.minecraft.world.entity.MobCategory.MISC)
+                .sized(0.6F, 1.8F)
+                .clientTrackingRange(10)
+                .build("traveler"));
+
+    public static final RegistryObject<Item> TRAVELER_TOKEN = ITEMS.register(
+        "traveler_token",
+        () -> new Item(new Item.Properties().rarity(net.minecraft.world.item.Rarity.RARE)));
+
+    public static final RegistryObject<net.minecraft.world.inventory.MenuType<civil_adventure.menu.TravelerMenu>> TRAVELER_MENU =
+        MENUS.register("traveler_menu", () ->
+            net.minecraftforge.common.extensions.IForgeMenuType.create(civil_adventure.menu.TravelerMenu::new));
 
     public static final RegistryObject<AdventureSuppressorBlock> SUPPRESSOR_BLOCK = BLOCKS.register(
         "adventure_suppressor",
@@ -126,7 +144,9 @@ public class CivilAdventureMod {
         ITEMS.register(modBus);
         BLOCK_ENTITIES.register(modBus);
         MENUS.register(modBus);
+        ENTITY_TYPES.register(modBus);
         modBus.addListener(this::onCreativeTab);
+        modBus.addListener(this::onEntityAttributeCreation);
 
         int id = 0;
         CHANNEL.registerMessage(id++, AdventureTransitionPayload.class,
@@ -174,6 +194,34 @@ public class CivilAdventureMod {
                 ctx.get().setPacketHandled(true);
             });
 
+        CHANNEL.registerMessage(id++, civil_adventure.network.TravelerSyncPayload.class,
+            civil_adventure.network.TravelerSyncPayload::write,
+            civil_adventure.network.TravelerSyncPayload::read,
+            (pkt, ctx) -> {
+                net.minecraftforge.fml.DistExecutor.unsafeRunWhenOn(
+                    net.minecraftforge.api.distmarker.Dist.CLIENT,
+                    () -> () -> civil_adventure.client.ClientPayloadHandler.handleTravelerSync(pkt, ctx.get())
+                );
+                ctx.get().setPacketHandled(true);
+            });
+
+        CHANNEL.registerMessage(id++, civil_adventure.network.TravelerTradePayload.class,
+            civil_adventure.network.TravelerTradePayload::write,
+            civil_adventure.network.TravelerTradePayload::read,
+            (pkt, ctx) -> {
+                ctx.get().enqueueWork(() -> {
+                    net.minecraft.server.level.ServerPlayer player = ctx.get().getSender();
+                    if (player != null && player.containerMenu instanceof civil_adventure.menu.TravelerMenu menu) {
+                        if (pkt.action == civil_adventure.network.TravelerTradePayload.Action.SUBMIT_ITEM) {
+                            menu.handleSubmit(player);
+                        } else if (pkt.action == civil_adventure.network.TravelerTradePayload.Action.BUY_TRADE) {
+                            menu.handleBuy(player, pkt.tradeIndex);
+                        }
+                    }
+                });
+                ctx.get().setPacketHandled(true);
+            });
+
         MinecraftForge.EVENT_BUS.addListener(this::onAddReloadListeners);
         MinecraftForge.EVENT_BUS.addListener(this::onServerStarted);
         MinecraftForge.EVENT_BUS.addListener(this::onServerStopping);
@@ -190,6 +238,10 @@ public class CivilAdventureMod {
 
     private void onRegisterCommands(net.minecraftforge.event.RegisterCommandsEvent event) {
         civil_adventure.command.CivilAdventureCommand.register(event.getDispatcher());
+    }
+
+    private void onEntityAttributeCreation(net.minecraftforge.event.entity.EntityAttributeCreationEvent event) {
+        event.put(TRAVELER_ENTITY.get(), civil_adventure.entity.TravelerEntity.createAttributes().build());
     }
 
     private void onAddReloadListeners(AddReloadListenerEvent event) {
@@ -249,6 +301,9 @@ public class CivilAdventureMod {
 
         // 驱动联邦领地 Buff 全域辐射
         civil_adventure.federation.FederationZoneBuffService.onServerTick(event.getServer());
+
+        // 驱动远方旅客生成与来访调度
+        civil_adventure.entity.TravelerSpawner.tick(event.getServer());
 
         long currentTick = event.getServer().getTickCount();
 

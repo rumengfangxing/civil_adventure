@@ -52,4 +52,17 @@ public class ClientPayloadHandler {
         });
         ctx.setPacketHandled(true);
     }
+
+    public static void handleTravelerSync(civil_adventure.network.TravelerSyncPayload payload, net.minecraftforge.network.NetworkEvent.Context ctx) {
+        ctx.enqueueWork(() -> {
+            net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
+            if (mc.player != null && mc.player.containerMenu instanceof civil_adventure.menu.TravelerMenu menu) {
+                menu.updateClientState(payload);
+                if (mc.screen instanceof civil_adventure.client.gui.TravelerScreen screen) {
+                    screen.rebuildWidgets();
+                }
+            }
+        });
+        ctx.setPacketHandled(true);
+    }
 }
