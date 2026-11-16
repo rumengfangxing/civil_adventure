@@ -304,14 +304,12 @@ public class CivilAdventureMod {
         if (entityTagManager != null) { entityTagManager.clear(); entityTagManager = null; }
         prevPlayerFaction.clear();
         lastTransitionTick.clear();
+        civil_adventure.entity.TravelerSpawner.clear();
     }
 
     private void onServerTick(TickEvent.ServerTickEvent event) {
         if (event.phase != TickEvent.Phase.END) return;
         if (scoreService == null) return;
-
-        // 驱动联邦领地 Buff 全域辐射
-        civil_adventure.federation.FederationZoneBuffService.onServerTick(event.getServer());
 
         // 驱动远方旅客生成与来访调度
         civil_adventure.entity.TravelerSpawner.tick(event.getServer());

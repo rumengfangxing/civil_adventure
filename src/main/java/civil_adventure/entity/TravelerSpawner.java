@@ -24,6 +24,10 @@ public final class TravelerSpawner {
 
     private TravelerSpawner() {}
 
+    public static void clear() {
+        LAST_SPAWN_TICK.clear();
+    }
+
     public static void tick(MinecraftServer server) {
         long currentTick = server.overworld().getGameTime();
         if (currentTick % 600 != 0) return; // 每 30 秒执行一次调度检测

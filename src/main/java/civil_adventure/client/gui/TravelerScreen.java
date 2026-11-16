@@ -13,6 +13,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -51,9 +52,9 @@ public class TravelerScreen extends AbstractContainerScreen<TravelerMenu> {
             CivilAdventureMod.CHANNEL.sendToServer(TravelerTradePayload.submitItem(traveler.getId()));
         }).bounds(left + 144, top + 113, 56, 18).build());
 
-        // 读取同步的货品清单（优先读 menu.getClientTrades()）
-        List<TravelerSyncPayload.SyncedTrade> trades = menu.getClientTrades();
-        if (trades.isEmpty()) {
+        // 读取同步的货品清单（优先读 menu.getClientTrades() 副本，避免污染菜单状态）
+        List<TravelerSyncPayload.SyncedTrade> trades = new ArrayList<>(menu.getClientTrades());
+        if (trades.isEmpty() && traveler != null) {
             // 客户端备选 fallback（单机直连）
             for (TravelerEntity.ActiveTrade at : traveler.getActiveTrades()) {
                 trades.add(new TravelerSyncPayload.SyncedTrade(at.result(), at.cost(), at.stock()));

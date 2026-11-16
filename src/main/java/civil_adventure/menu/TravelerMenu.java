@@ -162,6 +162,7 @@ public class TravelerMenu extends AbstractContainerMenu {
     // ── 物资提交与积分核算 ────────────────────────────────────────────────────
 
     public void handleSubmit(ServerPlayer player) {
+        if (!stillValid(player)) return;
         ItemStack stack = inputContainer.getItem(0);
         if (stack.isEmpty() || traveler == null) return;
 
@@ -172,51 +173,55 @@ public class TravelerMenu extends AbstractContainerMenu {
         boolean isFood = stack.isEdible();
         int wealthUnit = getWealthUnitValue(stack);
 
-        int pointsAwarded = 0;
-
-        if (isSpecial) {
-            // 特需物品结算
-            double mul = TravelerEntity.getMultiplier(traveler.getCurrentSpecial(), traveler.getSpecialQuota());
-            if (mul <= 0.0) {
-                player.sendSystemMessage(Component.literal("§c[旅客] 我的特需货品已经极其充裕，暂时不收购了。"));
-                return;
-            }
-            int basePoints = 35;
-            pointsAwarded = (int) Math.round(basePoints * mul * count);
-            traveler.addCurrentSpecial(count * 6);
-            player.sendSystemMessage(Component.literal("§6[旅客] 绝妙的特需宝物！以 " + TravelerEntity.getMultiplierBadge(mul) + " 结算，获得 §e+" + pointsAwarded + " 积分§6！"));
-        } else if (isFood) {
-            // 营养食物结算
-            double mul = TravelerEntity.getMultiplier(traveler.getCurrentFood(), traveler.getFoodQuota());
-            if (mul <= 0.0) {
-                player.sendSystemMessage(Component.literal("§c[旅客] 粮食仓库已经严重饱和爆仓，无法容纳更多食物。"));
-                return;
-            }
-            FoodProperties food = stack.getItem().getFoodProperties(stack, player);
-            double nut = food != null ? food.getNutrition() : 4;
-            double sat = food != null ? food.getSaturationModifier() : 0.6;
-            double base = nut * 1.0 + sat * 1.5;
-            pointsAwarded = (int) Math.round(base * mul * count);
-            traveler.addCurrentFood((int) Math.round(count * nut));
-            player.sendSystemMessage(Component.literal("§e[旅客] 感谢款待！丰盛食物以 " + TravelerEntity.getMultiplierBadge(mul) + " 结算，获得 §e+" + pointsAwarded + " 积分§e！"));
-        } else if (wealthUnit > 0) {
-            // 贵金属财富结算
-            double mul = TravelerEntity.getMultiplier(traveler.getCurrentWealth(), traveler.getWealthQuota());
-            if (mul <= 0.0) {
-                player.sendSystemMessage(Component.literal("§c[旅客] 我的钱箱已经装满了贵金属，不再需要注入资金。"));
-                return;
-            }
-            pointsAwarded = (int) Math.round(wealthUnit * mul * count);
-            traveler.addCurrentWealth(count * wealthUnit);
-            player.sendSystemMessage(Component.literal("§a[旅客] 充裕的资金流通！以 " + TravelerEntity.getMultiplierBadge(mul) + " 结算，获得 §e+" + pointsAwarded + " 积分§a！"));
-        } else {
+        if (!isSpecial && !isFood && wealthUnit <= 0) {
             player.sendSystemMessage(Component.literal("§c[旅客] 抱歉，我目前只收购贵金属财富、营养食品或特需清单中的物品。"));
             return;
         }
 
-        // 消耗物品
-        inputContainer.setItem(0, ItemStack.EMPTY);
+        // 【修复 P3-01】逐个结算，确保需求条跨越 20%/50%/100%/200% 阈值时倍率实时阶梯衰减，满仓后剩余物品退还给玩家
+        int consumed = 0;
+        int pointsAwarded = 0;
+
+        for (int i = 0; i < count; i++) {
+            if (isSpecial) {
+                double mul = TravelerEntity.getMultiplier(traveler.getCurrentSpecial(), traveler.getSpecialQuota());
+                if (mul <= 0.0) break;
+                pointsAwarded += (int) Math.round(35 * mul);
+                traveler.addCurrentSpecial(6);
+                consumed++;
+            } else if (isFood) {
+                double mul = TravelerEntity.getMultiplier(traveler.getCurrentFood(), traveler.getFoodQuota());
+                if (mul <= 0.0) break;
+                FoodProperties food = stack.getItem().getFoodProperties(stack, player);
+                double nut = food != null ? food.getNutrition() : 4;
+                double sat = food != null ? food.getSaturationModifier() : 0.6;
+                pointsAwarded += (int) Math.round((nut * 1.0 + sat * 1.5) * mul);
+                traveler.addCurrentFood((int) Math.round(nut));
+                consumed++;
+            } else {
+                double mul = TravelerEntity.getMultiplier(traveler.getCurrentWealth(), traveler.getWealthQuota());
+                if (mul <= 0.0) break;
+                pointsAwarded += (int) Math.round(wealthUnit * mul);
+                traveler.addCurrentWealth(wealthUnit);
+                consumed++;
+            }
+        }
+
+        if (consumed == 0) {
+            player.sendSystemMessage(Component.literal("§c[旅客] 该类货品已经严重饱和（>200%），暂时拒收！"));
+            return;
+        }
+
+        // 仅扣除实际消耗的数量，未收购的余量保留在提交槽中
+        if (consumed >= count) {
+            inputContainer.setItem(0, ItemStack.EMPTY);
+        } else {
+            stack.shrink(consumed);
+            inputContainer.setItem(0, stack);
+        }
+
         traveler.addPlayerPoints(player.getUUID(), pointsAwarded);
+        player.sendSystemMessage(Component.literal("§a[旅客] 成功收购 " + consumed + " 件货品，共计获得 §e+" + pointsAwarded + " 积分§a！"));
 
         // 声音反馈
         player.serverLevel().playSound(null, traveler.blockPosition(), SoundEvents.EXPERIENCE_ORB_PICKUP, SoundSource.PLAYERS, 1.0F, 1.2F);
@@ -269,6 +274,7 @@ public class TravelerMenu extends AbstractContainerMenu {
     // ── 货品兑换 ────────────────────────────────────────────────────────────
 
     public void handleBuy(ServerPlayer player, int tradeIndex) {
+        if (!stillValid(player)) return;
         if (traveler == null) return;
         List<TravelerEntity.ActiveTrade> trades = traveler.getActiveTrades();
         if (tradeIndex < 0 || tradeIndex >= trades.size()) return;

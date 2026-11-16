@@ -128,27 +128,58 @@ public class TownHallMonolithBlockEntity extends BlockEntity implements MenuProv
 
         FederationStorage fedStorage = FederationStorage.get(sLevel);
         TownHallRecord existing = fedStorage.getTown(townId);
-        if (existing == null) {
+        boolean isNew = (existing == null);
+        if (isNew) {
             existing = new TownHallRecord(townId, townName, ownerUuid, ownerName,
                     sLevel.dimension(), worldPosition, townLevel, federationId);
+        } else {
+            // 若远程操作 (如菜单远程代付/自立批准) 已将城镇设为自立，同步回方块实体，防止覆盖为 false
+            if (existing.isIncorporated() && !this.incorporated) {
+                this.incorporated = true;
+            }
+            if (existing.getReputation() > this.reputation) {
+                this.reputation = existing.getReputation();
+            }
+            if (existing.getFederationId() != null) {
+                this.federationId = existing.getFederationId();
+            }
         }
 
-        existing.setName(townName);
-        existing.setLevel(townLevel);
-        existing.setPos(worldPosition);
-        existing.setIncorporated(incorporated);
-        existing.setVillagers(villagers);
-        existing.setBeds(beds);
-        existing.setWorkstations(workstations);
-        existing.setCivilScore(civilScore);
-        existing.setBaselineCivilScore(baselineCivilScore);
-        existing.setBuyoutPrice(buyoutPrice);
-        existing.setReputation(reputation);
-        existing.setLinkedTcCount(linkedTcCount);
-        existing.setActiveBuffs(activeBuffs);
+        // 仅当属性发生实质变化时才触发 setDirty()，避免每 40 ticks 无效落盘
+        boolean changed = (isNew ||
+                existing.getLevel() != townLevel ||
+                existing.isIncorporated() != incorporated ||
+                existing.getVillagers() != villagers ||
+                existing.getBeds() != beds ||
+                existing.getWorkstations() != workstations ||
+                Math.abs(existing.getCivilScore() - civilScore) > 0.01 ||
+                Math.abs(existing.getBaselineCivilScore() - baselineCivilScore) > 0.01 ||
+                existing.getBuyoutPrice() != buyoutPrice ||
+                existing.getReputation() != reputation ||
+                existing.getLinkedTcCount() != linkedTcCount ||
+                !existing.getName().equals(townName) ||
+                !Objects.equals(existing.getFederationId(), federationId) ||
+                !existing.getActiveBuffs().equals(activeBuffs));
 
-        this.federationId = existing.getFederationId();
-        fedStorage.registerOrUpdateTown(existing);
+        if (changed) {
+            existing.setName(townName);
+            existing.setLevel(townLevel);
+            existing.setPos(worldPosition);
+            existing.setIncorporated(incorporated);
+            existing.setVillagers(villagers);
+            existing.setBeds(beds);
+            existing.setWorkstations(workstations);
+            existing.setCivilScore(civilScore);
+            existing.setBaselineCivilScore(baselineCivilScore);
+            existing.setBuyoutPrice(buyoutPrice);
+            existing.setReputation(reputation);
+            existing.setLinkedTcCount(linkedTcCount);
+            existing.setActiveBuffs(activeBuffs);
+
+            this.federationId = existing.getFederationId();
+            fedStorage.registerOrUpdateTown(existing);
+            setChanged();
+        }
 
         // 如果已收编自立，同步至 CustomTerritoryStorage 确立文明领地
         if (incorporated) {
@@ -164,7 +195,6 @@ public class TownHallMonolithBlockEntity extends BlockEntity implements MenuProv
             );
             CustomTerritoryStorage.get(sLevel).addTerritory(rec);
         }
-        setChanged();
     }
 
     public enum AnnexFailureReason {
@@ -192,6 +222,8 @@ public class TownHallMonolithBlockEntity extends BlockEntity implements MenuProv
      * 路径 A：文明共建收编自立
      */
     public boolean annexViaCivilBuild() {
+        // 【修复 P2-01】已收编自立后禁止重复触发，杜绝无限刷 +100 声望
+        if (this.incorporated) return false;
         if (checkCivilAnnexCondition() != AnnexFailureReason.NONE) return false;
         this.incorporated = true;
         this.reputation += 100;
@@ -203,7 +235,8 @@ public class TownHallMonolithBlockEntity extends BlockEntity implements MenuProv
      * 路径 B：动态赎买金收编自立（消耗绿宝石）
      */
     public boolean buyoutVillage(ServerPlayer player) {
-        if (buyoutPrice <= 0) return false;
+        // 【修复 P2-01】已收编自立后禁止重复赎买
+        if (this.incorporated || buyoutPrice <= 0) return false;
 
         // 统计玩家背包绿宝石
         int emeraldCount = 0;
@@ -229,6 +262,14 @@ public class TownHallMonolithBlockEntity extends BlockEntity implements MenuProv
         this.reputation += 50;
         syncWithStorage();
         return true;
+    }
+
+    public void setIncorporated(boolean incorporated) {
+        this.incorporated = incorporated;
+    }
+
+    public void addReputation(int delta) {
+        this.reputation += delta;
     }
 
     public void renameTown(String newName) {

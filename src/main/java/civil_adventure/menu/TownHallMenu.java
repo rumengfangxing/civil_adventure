@@ -185,6 +185,7 @@ public class TownHallMenu extends AbstractContainerMenu {
     // ── 服务端指令交互响应 ────────────────────────────────────────────────────
 
     public void handleAction(ServerPlayer player, TownHallActionPayload pkt) {
+        if (!stillValid(player)) return;
         ServerLevel sLevel = player.serverLevel();
         FederationStorage fedStorage = FederationStorage.get(sLevel);
 
@@ -192,7 +193,7 @@ public class TownHallMenu extends AbstractContainerMenu {
             case BUYOUT_VILLAGE -> {
                 UUID targetId = pkt.targetTownId;
                 TownHallRecord town = fedStorage.getTown(targetId);
-                if (town == null) break;
+                if (town == null || town.isIncorporated()) break;
 
                 // 若是本地当前方块，走方块实体方法
                 if (localTownId.equals(targetId)) {
@@ -222,8 +223,7 @@ public class TownHallMenu extends AbstractContainerMenu {
                                 if (rem <= 0) break;
                             }
                         }
-                        town.setIncorporated(true);
-                        town.addReputation(50);
+                        syncRemoteMonolithAndTerritory(sLevel, town, 50);
                         fedStorage.setDirty();
                         player.sendSystemMessage(Component.literal("§a[市政总署] 远程代付赎买金成功，子城镇已确立自治地位！"));
                     } else {
@@ -235,7 +235,7 @@ public class TownHallMenu extends AbstractContainerMenu {
             case ANNEX_CIVIL -> {
                 UUID targetId = pkt.targetTownId;
                 TownHallRecord town = fedStorage.getTown(targetId);
-                if (town == null) break;
+                if (town == null || town.isIncorporated()) break;
 
                 if (localTownId.equals(targetId)) {
                     BlockEntity be = sLevel.getBlockEntity(monolithPos);
@@ -256,8 +256,7 @@ public class TownHallMenu extends AbstractContainerMenu {
                 } else {
                     double target = town.getBaselineCivilScore() + 15.0;
                     if (town.getVillagers() >= 3 && town.getLinkedTcCount() >= 1 && town.getCivilScore() >= target) {
-                        town.setIncorporated(true);
-                        town.addReputation(100);
+                        syncRemoteMonolithAndTerritory(sLevel, town, 100);
                         fedStorage.setDirty();
                         player.sendSystemMessage(Component.literal("§a[市政总署] 子城镇人口充足、设立讲台且繁荣增量达标，已确立自治自立！"));
                     } else {
@@ -283,15 +282,18 @@ public class TownHallMenu extends AbstractContainerMenu {
                     String oldName = town.getName();
                     town.setName(pkt.stringArg.trim());
                     fedStorage.setDirty();
-                    CustomTerritoryStorage.get(sLevel).removeTerritoryByName(oldName);
-                    CustomTerritoryStorage.get(sLevel).addTerritory(new CustomTerritoryRecord(
-                            town.getId(),
-                            town.getName(),
-                            new ResourceLocation("civil", "civilization"),
-                            town.getPos(),
-                            TownCenterLevelTable.horizRadius(town.getLevel()),
-                            (float) (TownCenterLevelTable.rawValue(town.getLevel()) * 1000.0)
-                    ));
+                    // 仅当城镇已自立收编时才同步到文明领地存储
+                    if (town.isIncorporated()) {
+                        CustomTerritoryStorage.get(sLevel).removeTerritoryByName(oldName);
+                        CustomTerritoryStorage.get(sLevel).addTerritory(new CustomTerritoryRecord(
+                                town.getId(),
+                                town.getName(),
+                                new ResourceLocation("civil", "civilization"),
+                                town.getPos(),
+                                TownCenterLevelTable.horizRadius(town.getLevel()),
+                                (float) (TownCenterLevelTable.rawValue(town.getLevel()) * 1000.0)
+                        ));
+                    }
                     if (localTownId.equals(pkt.targetTownId)) {
                         BlockEntity be = sLevel.getBlockEntity(monolithPos);
                         if (be instanceof TownHallMonolithBlockEntity monolith) {
@@ -339,5 +341,33 @@ public class TownHallMenu extends AbstractContainerMenu {
                 }
             }
         }
+    }
+
+    private void syncRemoteMonolithAndTerritory(ServerLevel sLevel, TownHallRecord town, int repDelta) {
+        town.setIncorporated(true);
+        town.addReputation(repDelta);
+
+        // 1. 同步远程已加载的方块实体 (若其区块处于已加载态)
+        BlockPos pos = town.getPos();
+        if (sLevel.isLoaded(pos)) {
+            BlockEntity be = sLevel.getBlockEntity(pos);
+            if (be instanceof TownHallMonolithBlockEntity remoteMonolith) {
+                remoteMonolith.setIncorporated(true);
+                remoteMonolith.addReputation(repDelta);
+                remoteMonolith.setChanged();
+            }
+        }
+
+        // 2. 写入 CustomTerritoryStorage 确立文明领地保护区
+        int horizRadius = TownCenterLevelTable.horizRadius(town.getLevel());
+        float baseScore = (float) (TownCenterLevelTable.rawValue(town.getLevel()) * 1000.0 + town.getCivilScore());
+        CustomTerritoryStorage.get(sLevel).addTerritory(new CustomTerritoryRecord(
+                town.getId(),
+                town.getName(),
+                new net.minecraft.resources.ResourceLocation("civil", "civilization"),
+                pos,
+                horizRadius,
+                baseScore
+        ));
     }
 }
