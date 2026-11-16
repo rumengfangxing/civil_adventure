@@ -72,6 +72,7 @@ public class TownHallSyncPayload {
     public final int beds;
     public final int workstations;
     public final double civilScore;
+    public final double baselineCivilScore;
     public final int buyoutPrice;
     public final int reputation;
     public final int linkedTcCount;
@@ -91,7 +92,7 @@ public class TownHallSyncPayload {
             UUID viewingTownId, String townName, int level, String ownerName,
             BlockPos pos, boolean isRemote, List<String> activeBuffs,
             boolean incorporated, int villagers, int beds, int workstations,
-            double civilScore, int buyoutPrice, int reputation, int linkedTcCount,
+            double civilScore, double baselineCivilScore, int buyoutPrice, int reputation, int linkedTcCount,
             boolean inFederation, UUID federationId, String federationName,
             String leaderName, boolean isLeader, double totalCivilScore,
             int totalReputation, int influenceRadiusChunks, List<SubTownEntry> subTowns
@@ -108,6 +109,7 @@ public class TownHallSyncPayload {
         this.beds = beds;
         this.workstations = workstations;
         this.civilScore = civilScore;
+        this.baselineCivilScore = baselineCivilScore;
         this.buyoutPrice = buyoutPrice;
         this.reputation = reputation;
         this.linkedTcCount = linkedTcCount;
@@ -140,6 +142,7 @@ public class TownHallSyncPayload {
         buf.writeInt(pkt.beds);
         buf.writeInt(pkt.workstations);
         buf.writeDouble(pkt.civilScore);
+        buf.writeDouble(pkt.baselineCivilScore);
         buf.writeInt(pkt.buyoutPrice);
         buf.writeInt(pkt.reputation);
         buf.writeInt(pkt.linkedTcCount);
@@ -180,6 +183,7 @@ public class TownHallSyncPayload {
         int beds = buf.readInt();
         int workstations = buf.readInt();
         double civilScore = buf.readDouble();
+        double baselineCivilScore = buf.readDouble();
         int buyoutPrice = buf.readInt();
         int reputation = buf.readInt();
         int linkedTcCount = buf.readInt();
@@ -211,7 +215,7 @@ public class TownHallSyncPayload {
 
         return new TownHallSyncPayload(
                 vId, tName, lvl, oName, pos, isRemote, buffs,
-                incorporated, villagers, beds, workstations, civilScore, buyoutPrice, reputation, linkedTcCount,
+                incorporated, villagers, beds, workstations, civilScore, baselineCivilScore, buyoutPrice, reputation, linkedTcCount,
                 inFed, fedId, fName, lName, isLead, totalCivilScore, totalReputation, influenceRadiusChunks, subs
         );
     }

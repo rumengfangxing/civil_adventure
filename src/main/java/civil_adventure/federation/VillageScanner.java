@@ -36,8 +36,8 @@ public class VillageScanner {
             return villagerCount > 0 || bedCount > 0 || hasBell;
         }
 
-        public boolean canAffordCivilAnnexation() {
-            return civilScore >= 12.0; // 文明分达到高文明阈值 (12.0) 即可自立收编
+        public boolean canAffordCivilAnnexation(double baselineScore) {
+            return villagerCount >= 3 && !linkedTownCenters.isEmpty() && civilScore >= (baselineScore + 15.0);
         }
     }
 
@@ -98,9 +98,11 @@ public class VillageScanner {
             }
         } catch (Exception ignored) {}
 
-        // 5. 动态计算赎买金：16 + (村民*2) + (床*1) + (工作台*1) + floor(文明分/20)
-        int buyoutPrice = 16 + (villagerCount * 2) + (bedCount * 1) + (workstationCount * 1) + (int)(civilScore / 20.0);
-        buyoutPrice = Math.max(16, buyoutPrice);
+        // 5. 动态计算赎买金：工位与床位平抑上限 (最多计 12 防止模组建筑溢价)，空村荒废享 5 折折旧
+        int effectiveBeds = Math.min(bedCount, 12);
+        int effectiveWorkstations = Math.min(workstationCount, 12);
+        int rawPrice = 16 + (villagerCount * 3) + effectiveBeds + effectiveWorkstations + (int)(civilScore / 25.0);
+        int buyoutPrice = (villagerCount == 0) ? Math.max(12, rawPrice / 2) : Math.max(16, rawPrice);
 
         return new VillageReport(villagerCount, bedCount, workstationCount, hasBell, civilScore, buyoutPrice, linkedTcs);
     }

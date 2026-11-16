@@ -50,6 +50,7 @@ public class TownHallMonolithBlockEntity extends BlockEntity implements MenuProv
     private int beds = 0;
     private int workstations = 0;
     private double civilScore = 0.0;
+    private double baselineCivilScore = 0.0;
     private int buyoutPrice = 16;
     private int reputation = 0;
     private int linkedTcCount = 0;
@@ -69,6 +70,7 @@ public class TownHallMonolithBlockEntity extends BlockEntity implements MenuProv
         this.incorporated = false;
         this.townLevel = 1;
         this.reputation = 0;
+        this.baselineCivilScore = 0.0;
         this.activeBuffs.clear();
         scanVillage();
         syncWithStorage();
@@ -96,6 +98,11 @@ public class TownHallMonolithBlockEntity extends BlockEntity implements MenuProv
         this.workstations = report.workstationCount();
         this.civilScore = report.civilScore();
         this.buyoutPrice = report.buyoutPrice();
+
+        // 首次初始化村庄基线分 (若尚未收编且基线分未初始化)
+        if (!this.incorporated && this.baselineCivilScore <= 0.0 && this.civilScore > 0.0) {
+            this.baselineCivilScore = this.civilScore;
+        }
 
         // 自动合并周边 Civillis 讲台城镇中心已激活的 Buff 与等级
         List<LinkedTcInfo> tcs = report.linkedTownCenters();
@@ -134,6 +141,7 @@ public class TownHallMonolithBlockEntity extends BlockEntity implements MenuProv
         existing.setBeds(beds);
         existing.setWorkstations(workstations);
         existing.setCivilScore(civilScore);
+        existing.setBaselineCivilScore(baselineCivilScore);
         existing.setBuyoutPrice(buyoutPrice);
         existing.setReputation(reputation);
         existing.setLinkedTcCount(linkedTcCount);
@@ -159,11 +167,32 @@ public class TownHallMonolithBlockEntity extends BlockEntity implements MenuProv
         setChanged();
     }
 
+    public enum AnnexFailureReason {
+        NONE,
+        INSUFFICIENT_VILLAGERS,
+        MISSING_TOWN_CENTER,
+        INSUFFICIENT_SCORE_GROWTH
+    }
+
     /**
-     * 路径 A：文明共建收编自立（需文明分 >= 12.0）
+     * 校验文明共建自立三大前置条件：
+     * A: 繁荣分增量达到目标 (civilScore >= baselineCivilScore + 15.0)
+     * B: 村内已设立并合并讲台中心 (linkedTcCount >= 1)
+     * C: 具备基础人口拥戴 (villagers >= 3)
+     */
+    public AnnexFailureReason checkCivilAnnexCondition() {
+        if (this.villagers < 3) return AnnexFailureReason.INSUFFICIENT_VILLAGERS;
+        if (this.linkedTcCount < 1) return AnnexFailureReason.MISSING_TOWN_CENTER;
+        double target = this.baselineCivilScore + 15.0;
+        if (this.civilScore < target) return AnnexFailureReason.INSUFFICIENT_SCORE_GROWTH;
+        return AnnexFailureReason.NONE;
+    }
+
+    /**
+     * 路径 A：文明共建收编自立
      */
     public boolean annexViaCivilBuild() {
-        if (civilScore < 12.0) return false;
+        if (checkCivilAnnexCondition() != AnnexFailureReason.NONE) return false;
         this.incorporated = true;
         this.reputation += 100;
         syncWithStorage();
@@ -229,6 +258,7 @@ public class TownHallMonolithBlockEntity extends BlockEntity implements MenuProv
     public int getBeds() { return beds; }
     public int getWorkstations() { return workstations; }
     public double getCivilScore() { return civilScore; }
+    public double getBaselineCivilScore() { return baselineCivilScore; }
     public int getBuyoutPrice() { return buyoutPrice; }
     public int getReputation() { return reputation; }
     public int getLinkedTcCount() { return linkedTcCount; }
@@ -251,6 +281,7 @@ public class TownHallMonolithBlockEntity extends BlockEntity implements MenuProv
         tag.putInt("Beds", beds);
         tag.putInt("Workstations", workstations);
         tag.putDouble("CivilScore", civilScore);
+        tag.putDouble("BaselineCivilScore", baselineCivilScore);
         tag.putInt("BuyoutPrice", buyoutPrice);
         tag.putInt("Reputation", reputation);
         tag.putInt("LinkedTcCount", linkedTcCount);
@@ -277,6 +308,7 @@ public class TownHallMonolithBlockEntity extends BlockEntity implements MenuProv
         if (tag.contains("Beds")) this.beds = tag.getInt("Beds");
         if (tag.contains("Workstations")) this.workstations = tag.getInt("Workstations");
         if (tag.contains("CivilScore")) this.civilScore = tag.getDouble("CivilScore");
+        if (tag.contains("BaselineCivilScore")) this.baselineCivilScore = tag.getDouble("BaselineCivilScore");
         if (tag.contains("BuyoutPrice")) this.buyoutPrice = tag.getInt("BuyoutPrice");
         if (tag.contains("Reputation")) this.reputation = tag.getInt("Reputation");
         if (tag.contains("LinkedTcCount")) this.linkedTcCount = tag.getInt("LinkedTcCount");

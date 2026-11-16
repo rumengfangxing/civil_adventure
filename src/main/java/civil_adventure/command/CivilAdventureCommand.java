@@ -321,8 +321,8 @@ public class CivilAdventureCommand {
                 t.getFederationId() != null ? "§b已加入" : "§7未加入")), false);
         source.sendSuccess(() -> Component.literal(String.format("§f基础设施: §a%d 村民 §7/ §e%d 床位 §7/ §b%d 工位 §7| 赎买金: §6%d 绿宝石",
                 t.getVillagers(), t.getBeds(), t.getWorkstations(), t.getBuyoutPrice())), false);
-        source.sendSuccess(() -> Component.literal(String.format("§f属地文明分: §d%.1f §7| 市政声望: §e+%d",
-                t.getCivilScore(), t.getReputation())), false);
+        source.sendSuccess(() -> Component.literal(String.format("§f属地文明分: §d%.1f §7(基线: §f%.1f§7) | 市政声望: §e+%d",
+                t.getCivilScore(), t.getBaselineCivilScore(), t.getReputation())), false);
         source.sendSuccess(() -> Component.literal(String.format("§f已合并 Civillis 讲台: §6%d 座 §7| 激活增益池: §b%s",
                 t.getLinkedTcCount(), t.getActiveBuffs())), false);
         return 1;
@@ -566,8 +566,8 @@ public class CivilAdventureCommand {
                         t.getPos().getX(), t.getPos().getY(), t.getPos().getZ(), t.getDimension().location(), t.getOwnerName()));
                 sb.append(String.format("- 状态: **%s** | 派生阶位: `Lv.%d` | 声望: `+%d`\n",
                         t.isIncorporated() ? "已收编自治体" : "村庄共存期", t.getLevel(), t.getReputation()));
-                sb.append(String.format("- 基础设施评估: `%d 村民, %d 床位, %d 工位` | 属地文明分: `%.1f` | 赎买金: `%d 绿宝石`\n",
-                        t.getVillagers(), t.getBeds(), t.getWorkstations(), t.getCivilScore(), t.getBuyoutPrice()));
+                sb.append(String.format("- 基础设施评估: `%d 村民, %d 床位, %d 工位` | 属地文明分: `%.1f` (基线: `%.1f`) | 赎买金: `%d 绿宝石`\n",
+                        t.getVillagers(), t.getBeds(), t.getWorkstations(), t.getCivilScore(), t.getBaselineCivilScore(), t.getBuyoutPrice()));
                 sb.append(String.format("- 合并 Civillis 讲台: `%d 座` | 激活增益池: `%s`\n",
                         t.getLinkedTcCount(), t.getActiveBuffs()));
             }

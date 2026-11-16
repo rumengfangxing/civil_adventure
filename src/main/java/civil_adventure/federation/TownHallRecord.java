@@ -31,6 +31,7 @@ public class TownHallRecord {
     private int beds = 0;
     private int workstations = 0;
     private double civilScore = 0.0;
+    private double baselineCivilScore = 0.0;
     private int buyoutPrice = 16;
     private int reputation = 0;
     private int linkedTcCount = 0;
@@ -72,6 +73,8 @@ public class TownHallRecord {
     public void setWorkstations(int workstations) { this.workstations = workstations; }
     public double getCivilScore() { return civilScore; }
     public void setCivilScore(double civilScore) { this.civilScore = civilScore; }
+    public double getBaselineCivilScore() { return baselineCivilScore; }
+    public void setBaselineCivilScore(double baselineCivilScore) { this.baselineCivilScore = baselineCivilScore; }
     public int getBuyoutPrice() { return buyoutPrice; }
     public void setBuyoutPrice(int buyoutPrice) { this.buyoutPrice = buyoutPrice; }
     public int getReputation() { return reputation; }
@@ -115,6 +118,7 @@ public class TownHallRecord {
         tag.putInt("Beds", beds);
         tag.putInt("Workstations", workstations);
         tag.putDouble("CivilScore", civilScore);
+        tag.putDouble("BaselineCivilScore", baselineCivilScore);
         tag.putInt("BuyoutPrice", buyoutPrice);
         tag.putInt("Reputation", reputation);
         tag.putInt("LinkedTcCount", linkedTcCount);
@@ -144,6 +148,7 @@ public class TownHallRecord {
         if (tag.contains("Beds")) rec.beds = tag.getInt("Beds");
         if (tag.contains("Workstations")) rec.workstations = tag.getInt("Workstations");
         if (tag.contains("CivilScore")) rec.civilScore = tag.getDouble("CivilScore");
+        if (tag.contains("BaselineCivilScore")) rec.baselineCivilScore = tag.getDouble("BaselineCivilScore");
         if (tag.contains("BuyoutPrice")) rec.buyoutPrice = tag.getInt("BuyoutPrice");
         if (tag.contains("Reputation")) rec.reputation = tag.getInt("Reputation");
         if (tag.contains("LinkedTcCount")) rec.linkedTcCount = tag.getInt("LinkedTcCount");

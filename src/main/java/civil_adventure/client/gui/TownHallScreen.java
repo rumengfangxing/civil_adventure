@@ -86,9 +86,24 @@ public class TownHallScreen extends AbstractContainerScreen<TownHallMenu> {
 
         if (!state.incorporated) {
             // ── 未收编自立：村庄共存模式 ────────────────────────────
-            // 路径 A：文明共建自立
-            boolean canCivilAnnex = state.civilScore >= 12.0;
-            String annexBtnText = canCivilAnnex ? "🏛️ 文明共建自立 (已达标)" : "§8🏛️ 文明共建自立 (需文明分>=12.0)";
+            // 路径 A + B + C：文明共建自立综合判定
+            boolean hasVillagers = state.villagers >= 3;
+            boolean hasLectern = state.linkedTcCount >= 1;
+            double targetScore = state.baselineCivilScore + 15.0;
+            boolean scoreReached = state.civilScore >= targetScore;
+            boolean canCivilAnnex = hasVillagers && hasLectern && scoreReached;
+
+            String annexBtnText;
+            if (canCivilAnnex) {
+                annexBtnText = "🏛️ 文明共建自立 (已达标)";
+            } else if (!hasVillagers) {
+                annexBtnText = "§8🏛️ 共建自立 (需常住村民>=3)";
+            } else if (!hasLectern) {
+                annexBtnText = "§8🏛️ 共建自立 (需村内放置讲台)";
+            } else {
+                annexBtnText = "§8🏛️ 共建自立 (需繁荣分>=" + String.format("%.1f", targetScore) + ")";
+            }
+
             Button annexBtn = Button.builder(Component.literal(annexBtnText), b -> {
                 CivilAdventureMod.CHANNEL.sendToServer(TownHallActionPayload.annexCivil(state.viewingTownId));
             }).bounds(left + 14, top + 115, 252, 20).build();
@@ -192,18 +207,35 @@ public class TownHallScreen extends AbstractContainerScreen<TownHallMenu> {
 
             if (!state.incorporated) {
                 // 村庄依附与共存中
-                graphics.drawString(this.font, "§e🌾 村庄依附与共存中 (未确立正式市政自立)", 14, 58, 0xFFCC00);
-                graphics.drawString(this.font, "§7本方碑依赖村落聚落，需共建或赎买确立正式市政。", 14, 70, 0x888888);
+                if (state.villagers == 0) {
+                    graphics.drawString(this.font, "§c🥀 荒芜死城 / 无常住村民 (无法共建自立)", 14, 58, 0xFF5555);
+                } else if (state.villagers < 3) {
+                    graphics.drawString(this.font, "§e🌾 稀疏聚落 (村民不足，共建需>=3人)", 14, 58, 0xFFCC00);
+                } else {
+                    graphics.drawString(this.font, "§e🌾 村庄依附与共存中 (未确立正式市政自立)", 14, 58, 0xFFCC00);
+                }
+                graphics.drawString(this.font, "§7本方碑依赖村落聚落，需共建增量或赎买确立正式市政。", 14, 70, 0x888888);
 
-                String infra = "§f👥 村民: §a" + state.villagers + "   §f🛏️ 床位: §e" + state.beds + "   §f🛠️ 工位: §b" + state.workstations;
+                String villagerText = state.villagers < 3 ? "§c" + state.villagers + "/3" : "§a" + state.villagers;
+                String tcText = state.linkedTcCount < 1 ? "§c" + state.linkedTcCount + "座 (需>=1)" : "§6" + state.linkedTcCount + "座";
+                String wsText = state.workstations > 12 ? "§b" + state.workstations + " §8(上限12)" : "§b" + state.workstations;
+
+                String infra = "§f👥 村民: " + villagerText + "   §f🛏️ 床位: §e" + state.beds + "   §f🛠️ 工位: " + wsText;
                 graphics.drawString(this.font, infra, 14, 85, 0xFFFFFF);
 
-                String scoreInfo = "§f🏛️ 文明繁荣分: §d" + String.format("%.1f", state.civilScore) + " §7(共建需>=12.0)   §f📜 合并讲台: §6" + state.linkedTcCount + " 座";
+                double targetScore = state.baselineCivilScore + 15.0;
+                String scoreInfo = "§f🏛️ 繁荣分: §d" + String.format("%.1f", state.civilScore) +
+                        " §7(基线 " + String.format("%.1f", state.baselineCivilScore) + " / 需>=" + String.format("%.1f", targetScore) + ")" +
+                        "   §f📜 讲台: " + tcText;
                 graphics.drawString(this.font, scoreInfo, 14, 98, 0xFFFFFF);
 
-                graphics.drawString(this.font, "§7💡 提示：在村内放置并升级 Civillis 讲台城镇中心，", 14, 172, 0xAAAAAA);
-                graphics.drawString(this.font, "§7市政方碑将自动扫描合并其阶位与领域增益。", 14, 184, 0xAAAAAA);
-                graphics.drawString(this.font, "§8赎买金公式：16 + 村民*2 + 床位*1 + 工位*1 + 文明分/20", 14, 202, 0x777777);
+                graphics.drawString(this.font, "§7💡 共建条件：①村民>=3  ②放置并合并讲台  ③繁荣分增量>=15.0", 14, 168, 0xAAAAAA);
+                graphics.drawString(this.font, "§7   在村内放置讲台并扩建村庄，即可满足共建自立立宪条件。", 14, 180, 0x888888);
+                if (state.villagers == 0) {
+                    graphics.drawString(this.font, "§e💰 空村折旧提示：无村民荒芜聚落享受 50% 资产折旧赎买优惠！", 14, 198, 0xFFFF55);
+                } else {
+                    graphics.drawString(this.font, "§8赎买公式：16 + 村民*3 + 床位(上限12) + 工位(上限12) + 文明分/25", 14, 198, 0x777777);
+                }
             } else {
                 // 已收编正式自治市政
                 graphics.drawString(this.font, "§a✔ 已收编正式自治市政 (文明保护区)", 14, 58, 0x55FF55);

@@ -161,6 +161,7 @@ public class TownHallMenu extends AbstractContainerMenu {
                         viewingTown.getBeds(),
                         viewingTown.getWorkstations(),
                         viewingTown.getCivilScore(),
+                        viewingTown.getBaselineCivilScore(),
                         viewingTown.getBuyoutPrice(),
                         viewingTown.getReputation(),
                         viewingTown.getLinkedTcCount(),
@@ -239,21 +240,28 @@ public class TownHallMenu extends AbstractContainerMenu {
                 if (localTownId.equals(targetId)) {
                     BlockEntity be = sLevel.getBlockEntity(monolithPos);
                     if (be instanceof TownHallMonolithBlockEntity monolith) {
-                        boolean ok = monolith.annexViaCivilBuild();
-                        if (ok) {
-                            player.sendSystemMessage(Component.literal("§a[市政总署] 文明繁荣度达标 (>= 12.0)！获得村民拥戴，正式宣布自治立宪！"));
-                        } else {
-                            player.sendSystemMessage(Component.literal("§c[市政总署] 文明繁荣度尚未达标 (需 >= 12.0，当前 " + String.format("%.1f", monolith.getCivilScore()) + ")！"));
+                        var reason = monolith.checkCivilAnnexCondition();
+                        if (reason == TownHallMonolithBlockEntity.AnnexFailureReason.NONE) {
+                            monolith.annexViaCivilBuild();
+                            player.sendSystemMessage(Component.literal("§a[市政总署] 聚落常住人口充沛、已确立讲台核心并完成文明共建增量！获得村民拥戴，正式宣布自治立宪！"));
+                        } else if (reason == TownHallMonolithBlockEntity.AnnexFailureReason.INSUFFICIENT_VILLAGERS) {
+                            player.sendSystemMessage(Component.literal("§c[市政总署] 聚落常住人口不足 (当前 " + monolith.getVillagers() + "，共建需 >= 3 人)！无法推举自治立宪！"));
+                        } else if (reason == TownHallMonolithBlockEntity.AnnexFailureReason.MISSING_TOWN_CENTER) {
+                            player.sendSystemMessage(Component.literal("§c[市政总署] 尚未在村内设立 Civillis 讲台城镇中心 (需 >= 1 座)！请先放置并供奉讲台！"));
+                        } else if (reason == TownHallMonolithBlockEntity.AnnexFailureReason.INSUFFICIENT_SCORE_GROWTH) {
+                            double target = monolith.getBaselineCivilScore() + 15.0;
+                            player.sendSystemMessage(Component.literal("§c[市政总署] 文明繁荣增量尚未达标 (当前 " + String.format("%.1f", monolith.getCivilScore()) + "，共建目标 >= " + String.format("%.1f", target) + "，基线 " + String.format("%.1f", monolith.getBaselineCivilScore()) + " + 15.0)！"));
                         }
                     }
                 } else {
-                    if (town.getCivilScore() >= 12.0) {
+                    double target = town.getBaselineCivilScore() + 15.0;
+                    if (town.getVillagers() >= 3 && town.getLinkedTcCount() >= 1 && town.getCivilScore() >= target) {
                         town.setIncorporated(true);
                         town.addReputation(100);
                         fedStorage.setDirty();
-                        player.sendSystemMessage(Component.literal("§a[市政总署] 子城镇文明繁荣度达标，已确立自治自立！"));
+                        player.sendSystemMessage(Component.literal("§a[市政总署] 子城镇人口充足、设立讲台且繁荣增量达标，已确立自治自立！"));
                     } else {
-                        player.sendSystemMessage(Component.literal("§c[市政总署] 该子城镇文明分尚未达标 (需 >= 12.0)！"));
+                        player.sendSystemMessage(Component.literal("§c[市政总署] 该子城镇尚未满足共建自立条件 (需村民>=3、讲台>=1座、文明增量+15.0)！"));
                     }
                 }
                 sendSyncToClient();
