@@ -77,6 +77,7 @@ public class TravelerEntity extends PathfinderMob implements MenuProvider {
     private String professionId = "trader";
     private final List<ActiveTrade> activeTrades = new ArrayList<>();
     private final Map<UUID, Integer> pointsByPlayer = new HashMap<>();
+    private Player tradingPlayer = null;
 
     public TravelerEntity(EntityType<? extends PathfinderMob> type, Level level) {
         super(type, level);
@@ -95,8 +96,28 @@ public class TravelerEntity extends PathfinderMob implements MenuProvider {
         this.goalSelector.addGoal(0, new FloatGoal(this));
         this.goalSelector.addGoal(1, new PanicGoal(this, 1.25D));
         this.goalSelector.addGoal(2, new AvoidEntityGoal<>(this, Monster.class, 8.0F, 1.0D, 1.25D));
-        this.goalSelector.addGoal(3, new MoveTowardsRestrictionGoal(this, 0.6D));
-        this.goalSelector.addGoal(4, new WaterAvoidingRandomStrollGoal(this, 0.5D));
+        this.goalSelector.addGoal(3, new MoveTowardsRestrictionGoal(this, 0.6D) {
+            @Override
+            public boolean canUse() {
+                return !TravelerEntity.this.isTrading() && super.canUse();
+            }
+
+            @Override
+            public boolean canContinueToUse() {
+                return !TravelerEntity.this.isTrading() && super.canContinueToUse();
+            }
+        });
+        this.goalSelector.addGoal(4, new WaterAvoidingRandomStrollGoal(this, 0.5D) {
+            @Override
+            public boolean canUse() {
+                return !TravelerEntity.this.isTrading() && super.canUse();
+            }
+
+            @Override
+            public boolean canContinueToUse() {
+                return !TravelerEntity.this.isTrading() && super.canContinueToUse();
+            }
+        });
         this.goalSelector.addGoal(5, new LookAtPlayerGoal(this, Player.class, 6.0F));
         this.goalSelector.addGoal(6, new RandomLookAroundGoal(this));
     }
@@ -188,6 +209,28 @@ public class TravelerEntity extends PathfinderMob implements MenuProvider {
         return "§4拒收 (仓库爆满)";
     }
 
+    public static String getShortMultiplierBadge(double multiplier) {
+        if (multiplier >= 3.0) return "§c300%";
+        if (multiplier >= 2.0) return "§6200%";
+        if (multiplier >= 1.25) return "§e125%";
+        if (multiplier >= 1.0) return "§a100%";
+        if (multiplier >= 0.8) return "§780%";
+        if (multiplier >= 0.5) return "§850%";
+        return "§4拒收";
+    }
+
+    public void setTradingPlayer(Player player) {
+        this.tradingPlayer = player;
+    }
+
+    public Player getTradingPlayer() {
+        return this.tradingPlayer;
+    }
+
+    public boolean isTrading() {
+        return this.tradingPlayer != null && this.tradingPlayer.isAlive() && this.distanceToSqr(this.tradingPlayer) <= 64.0;
+    }
+
     // ── 积分管理与消费 ────────────────────────────────────────────────────────
 
     public int getPlayerPoints(UUID playerUuid) {
@@ -212,6 +255,7 @@ public class TravelerEntity extends PathfinderMob implements MenuProvider {
     @Override
     protected InteractionResult mobInteract(Player player, InteractionHand hand) {
         if (hand == InteractionHand.MAIN_HAND && !this.level().isClientSide() && player instanceof ServerPlayer sPlayer) {
+            this.setTradingPlayer(sPlayer);
             NetworkHooks.openScreen(sPlayer, this, buf -> buf.writeInt(this.getId()));
             return InteractionResult.SUCCESS;
         }
@@ -235,6 +279,15 @@ public class TravelerEntity extends PathfinderMob implements MenuProvider {
         super.tick();
 
         if (!this.level().isClientSide()) {
+            if (this.tradingPlayer != null) {
+                if (!this.tradingPlayer.isAlive() || this.distanceToSqr(this.tradingPlayer) > 64.0) {
+                    this.tradingPlayer = null;
+                } else {
+                    this.getNavigation().stop();
+                    this.getLookControl().setLookAt(this.tradingPlayer, 30.0F, 30.0F);
+                }
+            }
+
             int rem = this.entityData.get(REMAINING_TICKS);
             if (rem > 0) {
                 this.entityData.set(REMAINING_TICKS, rem - 1);
