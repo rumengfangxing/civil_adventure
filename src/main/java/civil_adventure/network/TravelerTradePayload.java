@@ -10,7 +10,9 @@ public class TravelerTradePayload {
 
     public enum Action {
         SUBMIT_ITEM,
-        BUY_TRADE
+        BUY_TRADE,
+        BUY_ALL_TRADE,
+        SWITCH_TAB
     }
 
     public final int travelerEntityId;
@@ -27,8 +29,12 @@ public class TravelerTradePayload {
         return new TravelerTradePayload(entityId, Action.SUBMIT_ITEM, 0);
     }
 
-    public static TravelerTradePayload buyTrade(int entityId, int tradeIndex) {
-        return new TravelerTradePayload(entityId, Action.BUY_TRADE, tradeIndex);
+    public static TravelerTradePayload buyTrade(int entityId, int tradeIndex, boolean buyAll) {
+        return new TravelerTradePayload(entityId, buyAll ? Action.BUY_ALL_TRADE : Action.BUY_TRADE, tradeIndex);
+    }
+
+    public static TravelerTradePayload switchTab(int entityId, int tabOrdinal) {
+        return new TravelerTradePayload(entityId, Action.SWITCH_TAB, tabOrdinal);
     }
 
     public static void write(TravelerTradePayload pkt, FriendlyByteBuf buf) {

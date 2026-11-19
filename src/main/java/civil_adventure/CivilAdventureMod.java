@@ -215,7 +215,11 @@ public class CivilAdventureMod {
                         if (pkt.action == civil_adventure.network.TravelerTradePayload.Action.SUBMIT_ITEM) {
                             menu.handleSubmit(player);
                         } else if (pkt.action == civil_adventure.network.TravelerTradePayload.Action.BUY_TRADE) {
-                            menu.handleBuy(player, pkt.tradeIndex);
+                            menu.handleBuy(player, pkt.tradeIndex, false);
+                        } else if (pkt.action == civil_adventure.network.TravelerTradePayload.Action.BUY_ALL_TRADE) {
+                            menu.handleBuy(player, pkt.tradeIndex, true);
+                        } else if (pkt.action == civil_adventure.network.TravelerTradePayload.Action.SWITCH_TAB) {
+                            menu.setTab(pkt.tradeIndex == 0 ? civil_adventure.menu.TravelerMenu.Tab.SUPPLY : civil_adventure.menu.TravelerMenu.Tab.SHOP);
                         }
                     }
                 });

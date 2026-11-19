@@ -28,12 +28,18 @@ import java.util.List;
 
 /**
  * 远方旅客弹性供需贸易菜单：
- * 支持物资投入自动识别核算、浮动汇率积分结算、三大偏好大满贯判定与珍品兑换。
+ * 双窗双页签分流架构（供货 / 商店），支持托盘顺序模拟预估、阶梯衰减结算、防穿透与批量兑换。
  */
 public class TravelerMenu extends AbstractContainerMenu {
 
+    public enum Tab {
+        SUPPLY,
+        SHOP
+    }
+
     private final TravelerEntity traveler;
     private final Container inputContainer = new SimpleContainer(5);
+    private Tab currentTab = Tab.SUPPLY;
 
     // 客户端渲染用缓存状态
     private int clientPoints = 0;
@@ -54,26 +60,31 @@ public class TravelerMenu extends AbstractContainerMenu {
             traveler.setTradingPlayer(playerInv.player);
         }
 
-        // Slots 0~4: 物资提交托盘 (5个横向槽位)
+        // Slots 0~4: 物资提交托盘 (5个横向槽位，仅在供货页签激活)
         for (int i = 0; i < 5; ++i) {
-            this.addSlot(new Slot(this.inputContainer, i, 123 + i * 18, 113) {
+            this.addSlot(new Slot(this.inputContainer, i, 94 + i * 20, 116) {
                 @Override
                 public boolean mayPlace(ItemStack stack) {
                     return true;
                 }
+
+                @Override
+                public boolean isActive() {
+                    return TravelerMenu.this.currentTab == Tab.SUPPLY;
+                }
             });
         }
 
-        // 玩家背包槽位 (5~31)，位于右侧主功能区下方
+        // 玩家主背包槽位 (5~31)，位于下方独立面板
         for (int r = 0; r < 3; ++r) {
             for (int c = 0; c < 9; ++c) {
-                this.addSlot(new Slot(playerInv, c + r * 9 + 9, 123 + c * 18, 140 + r * 18));
+                this.addSlot(new Slot(playerInv, c + r * 9 + 9, 30 + c * 18, 160 + r * 18));
             }
         }
 
         // 玩家快捷栏槽位 (32~40)
         for (int c = 0; c < 9; ++c) {
-            this.addSlot(new Slot(playerInv, c, 123 + c * 18, 198));
+            this.addSlot(new Slot(playerInv, c, 30 + c * 18, 218));
         }
 
         // 初始化下发一次完整同步包
@@ -110,9 +121,9 @@ public class TravelerMenu extends AbstractContainerMenu {
                     return ItemStack.EMPTY;
                 }
             } else {
-                // 从背包/快捷栏优先移入提交托盘 (槽位 0~4)
-                if (!this.moveItemStackTo(slotStack, 0, 5, false)) {
-                    // 托盘已满时，在背包与快捷栏之间互转
+                // 从背包/快捷栏优先移入提交托盘（仅在当前为供货页签时允许，防商店页隐形穿透）
+                if (this.currentTab != Tab.SUPPLY || !this.moveItemStackTo(slotStack, 0, 5, false)) {
+                    // 托盘隐藏或已满时，在背包与快捷栏之间互转
                     if (index < 32) {
                         if (!this.moveItemStackTo(slotStack, 32, 41, false)) {
                             return ItemStack.EMPTY;
@@ -140,6 +151,14 @@ public class TravelerMenu extends AbstractContainerMenu {
 
     public Container getInputContainer() {
         return inputContainer;
+    }
+
+    public Tab getCurrentTab() {
+        return currentTab;
+    }
+
+    public void setTab(Tab tab) {
+        this.currentTab = tab;
     }
 
     public int getClientPoints() {
@@ -177,20 +196,53 @@ public class TravelerMenu extends AbstractContainerMenu {
         }
     }
 
-    // ── 物资提交与积分核算 ────────────────────────────────────────────────────
+    // ── 供货顺序模拟预估纯计算模型（客户端与服务端绝对一致） ────────────────
 
-    public void handleSubmit(ServerPlayer player) {
-        if (!stillValid(player)) return;
-        if (traveler == null) return;
+    public record SimulationResult(
+            int totalPoints,
+            int basePoints,
+            int deltaWealth,
+            int deltaFood,
+            int deltaSpecial,
+            int totalConsumed,
+            int[] slotConsumed,
+            boolean[] slotValid,
+            boolean[] slotDepreciated,
+            boolean[] slotRejected
+    ) {
+        public boolean hasAnyValid() {
+            for (boolean v : slotValid) if (v) return true;
+            return false;
+        }
+    }
+
+    public static SimulationResult simulateSupply(Container tray, TravelerEntity traveler, Player player) {
+        int[] slotConsumed = new int[5];
+        boolean[] slotValid = new boolean[5];
+        boolean[] slotDepreciated = new boolean[5];
+        boolean[] slotRejected = new boolean[5];
+
+        if (traveler == null) {
+            return new SimulationResult(0, 0, 0, 0, 0, 0, slotConsumed, slotValid, slotDepreciated, slotRejected);
+        }
 
         ItemStack specialReq = traveler.getSpecialItem();
-        int totalConsumed = 0;
-        int totalPoints = 0;
-        boolean hasAnyValidItemType = false;
+        int simWealth = traveler.getCurrentWealth();
+        int simFood = traveler.getCurrentFood();
+        int simSpecial = traveler.getCurrentSpecial();
+        int wealthQuota = traveler.getWealthQuota();
+        int foodQuota = traveler.getFoodQuota();
+        int specialQuota = traveler.getSpecialQuota();
 
-        // 遍历提交托盘全部 5 个槽位进行智能匹配与结算
+        int totalPoints = 0;
+        int basePoints = 0;
+        int deltaWealth = 0;
+        int deltaFood = 0;
+        int deltaSpecial = 0;
+        int totalConsumed = 0;
+
         for (int slotIdx = 0; slotIdx < 5; slotIdx++) {
-            ItemStack stack = inputContainer.getItem(slotIdx);
+            ItemStack stack = tray.getItem(slotIdx);
             if (stack.isEmpty()) continue;
 
             boolean isSpecial = !specialReq.isEmpty() && ItemStack.isSameItemSameTags(stack, specialReq);
@@ -198,63 +250,102 @@ public class TravelerMenu extends AbstractContainerMenu {
             int wealthUnit = getWealthUnitValue(stack);
 
             if (!isSpecial && !isFood && wealthUnit <= 0) {
-                // 不符合任何需求的物品，保留在槽位中跳过
+                slotValid[slotIdx] = false;
+                slotRejected[slotIdx] = true;
                 continue;
             }
 
-            hasAnyValidItemType = true;
+            slotValid[slotIdx] = true;
             int count = stack.getCount();
-            int slotConsumed = 0;
+            int consumedInSlot = 0;
 
-            // 逐个结算，确保需求条跨越 20%/50%/100%/200% 阈值时倍率实时阶梯衰减，达到 200% 饱和后停止扣除
             for (int i = 0; i < count; i++) {
                 if (isSpecial) {
-                    double mul = TravelerEntity.getMultiplier(traveler.getCurrentSpecial(), traveler.getSpecialQuota());
+                    double mul = TravelerEntity.getMultiplier(simSpecial, specialQuota);
                     if (mul <= 0.0) break;
                     totalPoints += (int) Math.round(35 * mul);
-                    traveler.addCurrentSpecial(6);
-                    slotConsumed++;
+                    basePoints += 35;
+                    simSpecial += 6;
+                    deltaSpecial += 6;
+                    consumedInSlot++;
+                    if (mul < 1.0) slotDepreciated[slotIdx] = true;
                 } else if (isFood) {
-                    double mul = TravelerEntity.getMultiplier(traveler.getCurrentFood(), traveler.getFoodQuota());
+                    double mul = TravelerEntity.getMultiplier(simFood, foodQuota);
                     if (mul <= 0.0) break;
                     FoodProperties food = stack.getItem().getFoodProperties(stack, player);
                     double nut = food != null ? food.getNutrition() : 4;
                     double sat = food != null ? food.getSaturationModifier() : 0.6;
-                    totalPoints += (int) Math.round((nut * 1.0 + sat * 1.5) * mul);
-                    traveler.addCurrentFood((int) Math.round(nut));
-                    slotConsumed++;
+                    double baseVal = nut * 1.0 + sat * 1.5;
+                    totalPoints += (int) Math.round(baseVal * mul);
+                    basePoints += (int) Math.round(baseVal);
+                    simFood += (int) Math.round(nut);
+                    deltaFood += (int) Math.round(nut);
+                    consumedInSlot++;
+                    if (mul < 1.0) slotDepreciated[slotIdx] = true;
                 } else {
-                    double mul = TravelerEntity.getMultiplier(traveler.getCurrentWealth(), traveler.getWealthQuota());
+                    double mul = TravelerEntity.getMultiplier(simWealth, wealthQuota);
                     if (mul <= 0.0) break;
                     totalPoints += (int) Math.round(wealthUnit * mul);
-                    traveler.addCurrentWealth(wealthUnit);
-                    slotConsumed++;
+                    basePoints += wealthUnit;
+                    simWealth += wealthUnit;
+                    deltaWealth += wealthUnit;
+                    consumedInSlot++;
+                    if (mul < 1.0) slotDepreciated[slotIdx] = true;
                 }
             }
 
-            if (slotConsumed > 0) {
-                totalConsumed += slotConsumed;
-                if (slotConsumed >= count) {
-                    inputContainer.setItem(slotIdx, ItemStack.EMPTY);
-                } else {
-                    stack.shrink(slotConsumed);
-                    inputContainer.setItem(slotIdx, stack);
-                }
+            slotConsumed[slotIdx] = consumedInSlot;
+            totalConsumed += consumedInSlot;
+
+            if (consumedInSlot == 0 || consumedInSlot < count) {
+                slotRejected[slotIdx] = true;
             }
         }
 
-        if (!hasAnyValidItemType) {
+        return new SimulationResult(
+                totalPoints, basePoints, deltaWealth, deltaFood, deltaSpecial,
+                totalConsumed, slotConsumed, slotValid, slotDepreciated, slotRejected
+        );
+    }
+
+    // ── 物资提交与积分核算 ────────────────────────────────────────────────────
+
+    public void handleSubmit(ServerPlayer player) {
+        if (!stillValid(player)) return;
+        if (traveler == null) return;
+
+        SimulationResult result = simulateSupply(inputContainer, traveler, player);
+
+        if (!result.hasAnyValid()) {
             player.sendSystemMessage(Component.literal("§c[旅客] 抱歉，托盘中没有我当前需求的物资（贵金属财富、食品或特需清单）。"));
             return;
         }
 
-        if (totalConsumed == 0) {
+        if (result.totalConsumed() == 0) {
             player.sendSystemMessage(Component.literal("§c[旅客] 托盘中的货品需求均已严重饱和（>200%），已停止收购！"));
             return;
         }
 
-        traveler.addPlayerPoints(player.getUUID(), totalPoints);
-        player.sendSystemMessage(Component.literal("§a[旅客] 批量收购完成！成功收购 " + totalConsumed + " 件货品，获得 §e+" + totalPoints + " 积分§a！"));
+        // 仅扣除实际消耗的数量，未收购的余量保留在提交槽中
+        for (int i = 0; i < 5; i++) {
+            int consumed = result.slotConsumed()[i];
+            if (consumed > 0) {
+                ItemStack stack = inputContainer.getItem(i);
+                if (consumed >= stack.getCount()) {
+                    inputContainer.setItem(i, ItemStack.EMPTY);
+                } else {
+                    stack.shrink(consumed);
+                    inputContainer.setItem(i, stack);
+                }
+            }
+        }
+
+        traveler.addCurrentWealth(result.deltaWealth());
+        traveler.addCurrentFood(result.deltaFood());
+        traveler.addCurrentSpecial(result.deltaSpecial());
+        traveler.addPlayerPoints(player.getUUID(), result.totalPoints());
+
+        player.sendSystemMessage(Component.literal("§a[旅客] 批量收购完成！成功收购 " + result.totalConsumed() + " 件货品，获得 §e+" + result.totalPoints() + " 积分§a！"));
 
         // 声音反馈
         player.serverLevel().playSound(null, traveler.blockPosition(), SoundEvents.EXPERIENCE_ORB_PICKUP, SoundSource.PLAYERS, 1.0F, 1.2F);
@@ -264,7 +355,7 @@ public class TravelerMenu extends AbstractContainerMenu {
         FederationStorage storage = FederationStorage.get(sLevel);
         TownHallRecord town = storage.getTown(traveler.getTownId());
         if (town != null) {
-            int repAdd = Math.max(1, totalPoints / 10);
+            int repAdd = Math.max(1, result.totalPoints() / 10);
             town.addReputation(repAdd);
             storage.setDirty();
         }
@@ -304,9 +395,9 @@ public class TravelerMenu extends AbstractContainerMenu {
         sendSyncToClient();
     }
 
-    // ── 货品兑换 ────────────────────────────────────────────────────────────
+    // ── 货品兑换（支持单件兑换与 Shift 批量买满） ──────────────────────────
 
-    public void handleBuy(ServerPlayer player, int tradeIndex) {
+    public void handleBuy(ServerPlayer player, int tradeIndex, boolean buyAll) {
         if (!stillValid(player)) return;
         if (traveler == null) return;
         List<TravelerEntity.ActiveTrade> trades = traveler.getActiveTrades();
@@ -318,26 +409,64 @@ public class TravelerMenu extends AbstractContainerMenu {
             return;
         }
 
-        boolean ok = traveler.spendPlayerPoints(player.getUUID(), trade.cost());
-        if (!ok) {
+        int playerPoints = traveler.getPlayerPoints(player.getUUID());
+        if (playerPoints < trade.cost()) {
             player.sendSystemMessage(Component.literal("§c[旅客] 积分不足！需要 " + trade.cost() + " 点积分。"));
             return;
         }
 
-        // 扣除库存
-        trades.set(tradeIndex, new TravelerEntity.ActiveTrade(trade.result(), trade.cost(), trade.stock() - 1));
+        // 背包剩余空间检查
+        int invCapacity = getInventorySpaceFor(player.getInventory(), trade.result());
+        if (invCapacity <= 0) {
+            player.sendSystemMessage(Component.literal("§c[旅客] 背包已满，无法容纳该物品！"));
+            return;
+        }
 
-        // 给予玩家物品（先获取物品展示组件，避免 add(res) 将其消耗为空栈而显示空气）
-        ItemStack res = trade.result().copy();
-        Component itemName = res.getHoverName();
-        if (!player.getInventory().add(res)) {
-            player.drop(res, false);
+        int maxAffordable = playerPoints / trade.cost();
+        int toBuy = buyAll ? Math.min(trade.stock(), Math.min(maxAffordable, invCapacity)) : 1;
+        if (toBuy <= 0) return;
+
+        int totalCost = trade.cost() * toBuy;
+        boolean ok = traveler.spendPlayerPoints(player.getUUID(), totalCost);
+        if (!ok) return;
+
+        // 扣除库存
+        trades.set(tradeIndex, new TravelerEntity.ActiveTrade(trade.result(), trade.cost(), trade.stock() - toBuy));
+
+        // 给予玩家物品
+        ItemStack resultTemplate = trade.result();
+        Component itemName = resultTemplate.getHoverName();
+        int remainingToGive = toBuy * resultTemplate.getCount();
+        int maxStack = resultTemplate.getMaxStackSize();
+
+        while (remainingToGive > 0) {
+            int giveCount = Math.min(remainingToGive, maxStack);
+            ItemStack stackToGive = resultTemplate.copy();
+            stackToGive.setCount(giveCount);
+            if (!player.getInventory().add(stackToGive)) {
+                player.drop(stackToGive, false);
+            }
+            remainingToGive -= giveCount;
         }
 
         player.serverLevel().playSound(null, traveler.blockPosition(), SoundEvents.VILLAGER_YES, SoundSource.PLAYERS, 1.0F, 1.0F);
-        player.sendSystemMessage(Component.literal("§a[旅客] 交易愉快！成功兑换 ").append(itemName).append("§a！"));
+        player.sendSystemMessage(Component.literal("§a[旅客] 交易愉快！成功兑换 ").append(itemName).append(toBuy > 1 ? " §e×" + toBuy + "§a！" : "§a！"));
 
         sendSyncToClient();
+    }
+
+    public static int getInventorySpaceFor(Inventory inv, ItemStack target) {
+        int space = 0;
+        int maxStack = target.getMaxStackSize();
+        for (int i = 0; i < 36; i++) {
+            ItemStack stack = inv.getItem(i);
+            if (stack.isEmpty()) {
+                space += maxStack;
+            } else if (ItemStack.isSameItemSameTags(stack, target)) {
+                space += Math.max(0, maxStack - stack.getCount());
+            }
+        }
+        return space / Math.max(1, target.getCount());
     }
 
     private static int getWealthUnitValue(ItemStack stack) {

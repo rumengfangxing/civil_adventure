@@ -219,6 +219,30 @@ public class TravelerEntity extends PathfinderMob implements MenuProvider {
         return "§4拒收";
     }
 
+    public static String getMarketTerm(int current, int quota) {
+        if (quota <= 0) return "平稳";
+        double ratio = (double) current / quota;
+        if (ratio >= 2.0) return "拒收";
+        double multiplier = getMultiplier(current, quota);
+        if (multiplier <= 0.0) return "拒收";
+        if (multiplier >= 2.5) return "紧缺";
+        if (multiplier >= 1.5) return "紧俏";
+        if (multiplier >= 1.0) return "平稳";
+        return "过剩";
+    }
+
+    public static int getMarketTermColor(int current, int quota) {
+        if (quota <= 0) return 0xFFCCCCCC;
+        double ratio = (double) current / quota;
+        if (ratio >= 2.0) return 0xFFFF5555;
+        double multiplier = getMultiplier(current, quota);
+        if (multiplier <= 0.0) return 0xFFFF5555;
+        if (multiplier >= 2.5) return 0xFF55FF55;
+        if (multiplier >= 1.5) return 0xFF90EE90;
+        if (multiplier >= 1.0) return 0xFFCCCCCC;
+        return 0xFFFFAA00;
+    }
+
     public void setTradingPlayer(Player player) {
         this.tradingPlayer = player;
     }

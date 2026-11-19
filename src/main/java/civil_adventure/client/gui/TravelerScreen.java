@@ -10,28 +10,62 @@ import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.network.chat.Component;
+import net.minecraft.util.Mth;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
-import java.util.Optional;
 
 /**
- * 远方旅客弹性供需 3D 沉浸式交互 GUI：
- * - 左侧：3D 人形角色模型与三大需求进度条（财富、食物、特需），数值与徽章独立排版，杜绝重叠
- * - 右侧主区：宽敞的货品陈列阁、5格横向多物资提交托盘、一键全部提交按钮与标准背包
+ * 远疆商队行商 UI 重构：
+ * 遵循规格书：双窗物理分离（中间 8px 镂空）、双页签分流（供货 / 商店）、
+ * 所见即所得动态预览（预估增量、虚化预估条、划价积分）、非阻塞左侧 [?] 引导板、
+ * 3×3 离散行步进滚动商店（保留原始下标映射与 Shift 批量兑换）。
  */
 public class TravelerScreen extends AbstractContainerScreen<TravelerMenu> {
 
+    public enum Tab {
+        SUPPLY,
+        SHOP
+    }
+
+    public record DisplayTrade(TravelerSyncPayload.SyncedTrade trade, int originalIndex) {}
+
     private final TravelerEntity traveler;
-    private int page = 0;
-    private static final int ITEMS_PER_PAGE = 4;
+    private Tab currentTab = Tab.SUPPLY;
+    private boolean filterOnlyAffordable = false;
+    private boolean showGuide = false;
+
+    // 商店滚动与拖动状态
+    private int scrollRow = 0;
+    private boolean isDraggingScrollBar = false;
+    private int hoveredTradeIndex = -1;
+
+    // 供货顺序模拟预估缓存
+    private TravelerMenu.SimulationResult previewResult = new TravelerMenu.SimulationResult(
+            0, 0, 0, 0, 0, 0,
+            new int[5], new boolean[5], new boolean[5], new boolean[5]
+    );
+
+    // 动画呼吸周期计数与即时反馈 Toast
+    private float animTick = 0f;
+    private String toastMsg = null;
+    private int toastTicks = 0;
+
+    // 控件引用
+    private Button supplyTabBtn;
+    private Button shopTabBtn;
+    private Button filterBtn;
+    private Button guideBtn;
+    private Button deliverBtn;
 
     public TravelerScreen(TravelerMenu menu, Inventory playerInventory, Component title) {
         super(menu, playerInventory, title);
-        this.imageWidth = 300;
-        this.imageHeight = 224;
+        this.imageWidth = 220;
+        this.imageHeight = 242;
         this.traveler = menu.getTraveler();
     }
 
@@ -41,6 +75,31 @@ public class TravelerScreen extends AbstractContainerScreen<TravelerMenu> {
         rebuildWidgets();
     }
 
+    @Override
+    public void containerTick() {
+        super.containerTick();
+        animTick += 1.0f;
+        if (toastTicks > 0) {
+            toastTicks--;
+            if (toastTicks == 0) {
+                toastMsg = null;
+            }
+        }
+
+        // 供货页实时重新计算托盘模拟预估
+        if (currentTab == Tab.SUPPLY && traveler != null && minecraft != null && minecraft.player != null) {
+            previewResult = TravelerMenu.simulateSupply(menu.getInputContainer(), traveler, minecraft.player);
+            if (deliverBtn != null) {
+                deliverBtn.active = previewResult.hasAnyValid() && previewResult.totalConsumed() > 0;
+            }
+        }
+    }
+
+    public void setToast(String msg) {
+        this.toastMsg = msg;
+        this.toastTicks = 45;
+    }
+
     public void rebuildWidgets() {
         clearWidgets();
         int left = this.leftPos;
@@ -48,242 +107,438 @@ public class TravelerScreen extends AbstractContainerScreen<TravelerMenu> {
 
         if (traveler == null) return;
 
-        // 一键提交全部物资按钮 (位于 5 个提交槽右侧，紧密拼接)
-        addRenderableWidget(Button.builder(Component.literal("一键提交全部"), b -> {
-            CivilAdventureMod.CHANNEL.sendToServer(TravelerTradePayload.submitItem(traveler.getId()));
-        }).bounds(left + 215, top + 112, 70, 20).build());
+        // 1. 顶部外挂页签区 (y = 0 ~ 18)
+        // 页签 1: [📦 供货] (x=6, y=0, w=56, h=18)
+        supplyTabBtn = Button.builder(Component.literal("📦 供货"), b -> {
+            switchTab(Tab.SUPPLY);
+        }).bounds(left + 6, top, 56, 18).build();
+        addRenderableWidget(supplyTabBtn);
 
-        // 读取同步的货品清单（优先读 menu.getClientTrades() 副本，避免污染菜单状态）
-        List<TravelerSyncPayload.SyncedTrade> trades = new ArrayList<>(menu.getClientTrades());
-        if (trades.isEmpty() && traveler != null) {
-            // 客户端备选 fallback（单机直连）
-            for (TravelerEntity.ActiveTrade at : traveler.getActiveTrades()) {
-                trades.add(new TravelerSyncPayload.SyncedTrade(at.result(), at.cost(), at.stock()));
+        // 页签 2: [🛒 商店] (x=64, y=0, w=56, h=18)
+        shopTabBtn = Button.builder(Component.literal("🛒 商店"), b -> {
+            switchTab(Tab.SHOP);
+        }).bounds(left + 64, top, 56, 18).build();
+        addRenderableWidget(shopTabBtn);
+
+        // 商店筛选开关: [全部 | 可买] (x=154, y=2, w=60, h=13)
+        if (currentTab == Tab.SHOP) {
+            String filterLabel = filterOnlyAffordable ? "§a[仅可买]" : "§7[全部]";
+            filterBtn = Button.builder(Component.literal(filterLabel), b -> {
+                filterOnlyAffordable = !filterOnlyAffordable;
+                scrollRow = 0;
+                rebuildWidgets();
+            }).bounds(left + 154, top + 2, 60, 13).build();
+            addRenderableWidget(filterBtn);
+        }
+
+        // 2. 左侧外挂 [?] 引导按钮 (x=-16, y=20, w=16, h=18)
+        guideBtn = Button.builder(Component.literal("?"), b -> {
+            showGuide = !showGuide;
+        }).bounds(left - 16, top + 20, 16, 18).build();
+        addRenderableWidget(guideBtn);
+
+        // 3. 供货页交付按钮 (x=29, y=114, w=54, h=20)
+        if (currentTab == Tab.SUPPLY) {
+            deliverBtn = Button.builder(Component.literal("◀ 交付"), b -> {
+                CivilAdventureMod.CHANNEL.sendToServer(TravelerTradePayload.submitItem(traveler.getId()));
+            }).bounds(left + 29, top + 114, 54, 20).build();
+            deliverBtn.active = previewResult.hasAnyValid() && previewResult.totalConsumed() > 0;
+            addRenderableWidget(deliverBtn);
+        }
+    }
+
+    private void switchTab(Tab tab) {
+        if (this.currentTab != tab) {
+            this.currentTab = tab;
+            menu.setTab(tab == Tab.SUPPLY ? TravelerMenu.Tab.SUPPLY : TravelerMenu.Tab.SHOP);
+            CivilAdventureMod.CHANNEL.sendToServer(TravelerTradePayload.switchTab(traveler.getId(), tab.ordinal()));
+            scrollRow = 0;
+            hoveredTradeIndex = -1;
+            rebuildWidgets();
+        }
+    }
+
+    // ── 商店筛选与原始下标映射 ───────────────────────────────────────────────
+
+    private List<DisplayTrade> getDisplayTrades() {
+        List<DisplayTrade> list = new ArrayList<>();
+        List<TravelerSyncPayload.SyncedTrade> rawTrades = menu.getClientTrades();
+
+        // 客户端 fallback
+        if (rawTrades.isEmpty() && traveler != null) {
+            for (int i = 0; i < traveler.getActiveTrades().size(); i++) {
+                TravelerEntity.ActiveTrade at = traveler.getActiveTrades().get(i);
+                list.add(new DisplayTrade(new TravelerSyncPayload.SyncedTrade(at.result(), at.cost(), at.stock()), i));
+            }
+        } else {
+            for (int i = 0; i < rawTrades.size(); i++) {
+                list.add(new DisplayTrade(rawTrades.get(i), i));
             }
         }
 
-        int totalTrades = trades.size();
-        int maxPages = Math.max(1, (totalTrades + ITEMS_PER_PAGE - 1) / ITEMS_PER_PAGE);
-        if (page >= maxPages) page = maxPages - 1;
-        if (page < 0) page = 0;
+        // 排序：有货升序 → 售罄沉底
+        list.sort((a, b) -> {
+            boolean aHasStock = a.trade().stock() > 0;
+            boolean bHasStock = b.trade().stock() > 0;
+            if (aHasStock != bHasStock) {
+                return aHasStock ? -1 : 1;
+            }
+            return Integer.compare(a.trade().cost(), b.trade().cost());
+        });
 
-        // 翻页按钮 (位于商品阁底部右侧，与积分文本不冲突)
-        if (maxPages > 1) {
-            Button prevBtn = Button.builder(Component.literal("◀"), b -> {
-                if (page > 0) {
-                    page--;
-                    rebuildWidgets();
-                }
-            }).bounds(left + 225, top + 95, 16, 14).build();
-            prevBtn.active = page > 0;
-            addRenderableWidget(prevBtn);
-
-            Button nextBtn = Button.builder(Component.literal("▶"), b -> {
-                if (page < maxPages - 1) {
-                    page++;
-                    rebuildWidgets();
-                }
-            }).bounds(left + 265, top + 95, 16, 14).build();
-            nextBtn.active = page < maxPages - 1;
-            addRenderableWidget(nextBtn);
+        // 筛选：仅看可买
+        if (filterOnlyAffordable) {
+            list.removeIf(dt -> dt.trade().stock() <= 0 || menu.getClientPoints() < dt.trade().cost());
         }
 
-        // 商品兑换卡片按钮 (2x2 布局)
-        int startIndex = page * ITEMS_PER_PAGE;
-        int endIndex = Math.min(totalTrades, startIndex + ITEMS_PER_PAGE);
-
-        for (int i = startIndex; i < endIndex; i++) {
-            int tradeIdx = i;
-            TravelerSyncPayload.SyncedTrade tr = trades.get(i);
-            int idxInPage = i - startIndex;
-
-            int col = idxInPage % 2;
-            int row = idxInPage / 2;
-
-            int cardX = left + 118 + col * 88;
-            int cardY = top + 26 + row * 34;
-
-            boolean canAfford = menu.getClientPoints() >= tr.cost() && tr.stock() > 0;
-
-            Button buyBtn = Button.builder(Component.literal("兑换"), b -> {
-                CivilAdventureMod.CHANNEL.sendToServer(TravelerTradePayload.buyTrade(traveler.getId(), tradeIdx));
-            }).bounds(cardX + 50, cardY + 7, 32, 18).build();
-            buyBtn.active = canAfford;
-            addRenderableWidget(buyBtn);
-        }
+        return list;
     }
+
+    private boolean hasAffordableInStockItem() {
+        for (TravelerSyncPayload.SyncedTrade tr : menu.getClientTrades()) {
+            if (tr.stock() > 0 && menu.getClientPoints() >= tr.cost()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // ── 渲染背景双窗与各区底板 ────────────────────────────────────────────────
 
     @Override
     protected void renderBg(GuiGraphics graphics, float partialTick, int mouseX, int mouseY) {
         int left = this.leftPos;
         int top = this.topPos;
 
-        // 大理石科技深色底框
-        graphics.fill(left, top, left + imageWidth, top + imageHeight, 0xEE1E2124);
-        graphics.fill(left + 2, top + 2, left + imageWidth - 2, top + imageHeight - 2, 0xEE2B2D31);
+        // 1. 上方主交易台底板 (x=0, y=16, w=220, h=128)
+        drawBeveledBox(graphics, left, top + 16, 220, 128, 0xFF2A2623, 0xFF4A433D, 0xFF141210);
 
-        // 顶部状态栏底框
-        graphics.fill(left + 6, top + 6, left + imageWidth - 6, top + 22, 0xEE18191C);
+        // 2. 下方独立玩家背包底板 (x=22, y=152, w=176, h=90)
+        drawBeveledBox(graphics, left + 22, top + 152, 176, 90, 0xFF2A2623, 0xFF4A433D, 0xFF141210);
 
-        // 左侧栏整体底框 (包含 3D 模型与需求刻度)
-        graphics.fill(left + 8, top + 24, left + 112, top + imageHeight - 8, 0xEE1D1F23);
-        // 3D 模型展台高亮底框
-        graphics.fill(left + 10, top + 26, left + 110, top + 74, 0xEE151619);
-
-        // 渲染 3D 人形旅客动态模型 (微调尺度以适应纵向空间)
-        if (traveler != null) {
-            InventoryScreen.renderEntityInInventoryFollowsMouse(
-                    graphics,
-                    left + 60,
-                    top + 70,
-                    24,
-                    (float) (left + 60) - mouseX,
-                    (float) (top + 45) - mouseY,
-                    traveler
-            );
-        }
-
-        // 渲染左侧三大需求进度条底槽与填充 (下移与文字拉开间距，高度 5)
-        if (traveler != null) {
-            renderNeedBar(graphics, left + 12, top + 88, 96, 5, traveler.getCurrentWealth(), traveler.getWealthQuota(), 0xFFFFD700);
-            renderNeedBar(graphics, left + 12, top + 108, 96, 5, traveler.getCurrentFood(), traveler.getFoodQuota(), 0xFF55FF55);
-            renderNeedBar(graphics, left + 12, top + 128, 96, 5, traveler.getCurrentSpecial(), traveler.getSpecialQuota(), 0xFFFF55FF);
-        }
-
-        // 左下角大满贯说明小贴士底框
-        graphics.fill(left + 10, top + 148, left + 110, top + 216, 0xEE151619);
-
-        // 右侧商品阁陈列大底框
-        graphics.fill(left + 116, top + 24, left + imageWidth - 8, top + 92, 0xEE18191C);
-
-        // 绘制当前页的 2x2 商品卡片底槽
-        List<TravelerSyncPayload.SyncedTrade> trades = menu.getClientTrades();
-        int totalTrades = trades.size();
-        int startIndex = page * ITEMS_PER_PAGE;
-        int endIndex = Math.min(totalTrades, startIndex + ITEMS_PER_PAGE);
-
-        for (int i = startIndex; i < endIndex; i++) {
-            int idxInPage = i - startIndex;
-            int col = idxInPage % 2;
-            int row = idxInPage / 2;
-            int cardX = left + 118 + col * 88;
-            int cardY = top + 26 + row * 34;
-
-            graphics.fill(cardX, cardY, cardX + 85, cardY + 31, 0xEE23252A);
-            graphics.fill(cardX + 1, cardY + 1, cardX + 84, cardY + 30, 0xEE2A2C32);
-        }
-
-        // 中间物资提交托盘槽位高亮框 (横向 5 格)
-        for (int i = 0; i < 5; i++) {
-            int slotX = left + 122 + i * 18;
-            int slotY = top + 112;
-            graphics.fill(slotX, slotY, slotX + 18, slotY + 18, 0xFF444444);
-            graphics.fill(slotX + 1, slotY + 1, slotX + 17, slotY + 17, 0xFF181818);
-        }
-
-        // 背包与快捷栏槽位高亮底框
+        // 3. 玩家背包槽位边框底槽 (x = 29 + col * 18, y = 159 + row * 18; 快捷栏 y = 217)
         for (int r = 0; r < 3; ++r) {
             for (int c = 0; c < 9; ++c) {
-                graphics.fill(left + 122 + c * 18, top + 139 + r * 18, left + 122 + c * 18 + 18, top + 139 + r * 18 + 18, 0x33000000);
+                drawRecessedSlot(graphics, left + 29 + c * 18, top + 159 + r * 18);
             }
         }
         for (int c = 0; c < 9; ++c) {
-            graphics.fill(left + 122 + c * 18, top + 197, left + 122 + c * 18 + 18, top + 197 + 18, 0x33000000);
+            drawRecessedSlot(graphics, left + 29 + c * 18, top + 217);
+        }
+
+        // 4. 公共顶栏底部分割线 (y = 38)
+        graphics.fill(left + 6, top + 38, left + 214, top + 39, 0xFF141210);
+        graphics.fill(left + 6, top + 39, left + 214, top + 40, 0xFF3D3732);
+
+        // 5. 页签融合连通绘制
+        if (currentTab == Tab.SUPPLY) {
+            graphics.fill(left + 7, top + 16, left + 61, top + 18, 0xFF2A2623);
+        } else {
+            graphics.fill(left + 65, top + 16, left + 119, top + 18, 0xFF2A2623);
+        }
+
+        // 商店页签未选中且有可买商品时，点亮金色 4x4 提示点 (x=114, y=2)
+        if (currentTab != Tab.SHOP && hasAffordableInStockItem()) {
+            graphics.fill(left + 114, top + 2, left + 118, top + 6, 0xFFFFD75E);
+            graphics.fill(left + 115, top + 3, left + 117, top + 5, 0xFFFFAA00);
+        }
+
+        // 6. 根据当前页签渲染专属内容区
+        if (currentTab == Tab.SUPPLY) {
+            renderSupplyContentBg(graphics, mouseX, mouseY);
+        } else {
+            renderShopContentBg(graphics, mouseX, mouseY);
+        }
+
+        // 7. 渲染左侧展开的独立说明板 (x=-138, y=16, w=120, h=128)
+        if (showGuide) {
+            drawBeveledBox(graphics, left - 138, top + 16, 120, 128, 0xFF221F1C, 0xFF4A433D, 0xFF141210);
         }
     }
 
-    private void renderNeedBar(GuiGraphics graphics, int x, int y, int width, int height, int cur, int quota, int color) {
-        graphics.fill(x, y, x + width, y + height, 0xFF111111);
-        if (quota > 0) {
-            double ratio = Math.min(2.0, (double) cur / quota);
-            int fillWidth = (int) Math.round((ratio / 2.0) * width); // 200% 为满槽
-            graphics.fill(x, y, x + fillWidth, y + height, color);
-            // 100% 平衡线标尺
-            int markX = x + width / 2;
-            graphics.fill(markX, y - 1, markX + 1, y + height + 1, 0xFFFFFFFF);
+    private void renderSupplyContentBg(GuiGraphics graphics, int mouseX, int mouseY) {
+        int left = this.leftPos;
+        int top = this.topPos;
+
+        // 3.1 左侧 NPC 立绘凹槽底框 (x=8, y=43, w=50, h=62)
+        drawRecessedWell(graphics, left + 8, top + 43, 50, 62);
+
+        // 渲染 3D 实体模型（屏蔽 NameTag 头顶文字渲染）
+        if (traveler != null) {
+            boolean wasNameVisible = traveler.isCustomNameVisible();
+            traveler.setCustomNameVisible(false);
+            InventoryScreen.renderEntityInInventoryFollowsMouse(
+                    graphics,
+                    left + 33,
+                    top + 98,
+                    24,
+                    (float) (left + 33) - mouseX,
+                    (float) (top + 65) - mouseY,
+                    traveler
+            );
+            traveler.setCustomNameVisible(wasNameVisible);
+        }
+
+        // 右侧 3 条需求进度条底槽与呼吸虚化预估条 (x=106, w=52, h=8)
+        if (traveler != null) {
+            renderNeedBar(graphics, left + 106, top + 49, 52, 8, traveler.getCurrentWealth(), traveler.getWealthQuota(), previewResult.deltaWealth(), 0xFFFFD700);
+            renderNeedBar(graphics, left + 106, top + 69, 52, 8, traveler.getCurrentFood(), traveler.getFoodQuota(), previewResult.deltaFood(), 0xFF55FF55);
+            renderNeedBar(graphics, left + 106, top + 89, 52, 8, traveler.getCurrentSpecial(), traveler.getSpecialQuota(), previewResult.deltaSpecial(), 0xFFCC66FF);
+        }
+
+        // 3.2 下半区：独立交货托盘底色 (x=8, y=110, w=204, h=27)
+        drawRecessedWell(graphics, left + 8, top + 110, 204, 27);
+
+        // 5 格提交槽位 (x = 93 + i * 20, y = 115, 18x18)
+        for (int i = 0; i < 5; i++) {
+            int slotX = left + 93 + i * 20;
+            int slotY = top + 115;
+            drawRecessedSlot(graphics, slotX, slotY);
+
+            // 单格实时防呆染色与小红叉反馈
+            ItemStack stackInSlot = menu.getInputContainer().getItem(i);
+            if (!stackInSlot.isEmpty()) {
+                if (previewResult.slotRejected()[i]) {
+                    // 无效物品或超 200% 拒收：淡红底色 + 右上角小叉
+                    graphics.fill(slotX + 1, slotY + 1, slotX + 17, slotY + 17, 0x44FF3333);
+                    graphics.drawString(this.font, "✕", slotX + 11, slotY + 1, 0xFFFF3333, false);
+                } else if (previewResult.slotDepreciated()[i]) {
+                    // 100%~200% 贬值区：淡橙半透明内框
+                    graphics.fill(slotX + 1, slotY + 1, slotX + 17, slotY + 17, 0x33FFAA00);
+                } else if (previewResult.slotValid()[i]) {
+                    // 高倍率正常区：淡绿半透明内框
+                    graphics.fill(slotX + 1, slotY + 1, slotX + 17, slotY + 17, 0x3355FF55);
+                }
+            }
         }
     }
+
+    private void renderNeedBar(GuiGraphics graphics, int x, int y, int width, int height, int cur, int quota, int delta, int baseColor) {
+        // 底槽
+        graphics.fill(x, y, x + width, y + height, 0xFF181513);
+        graphics.fill(x + 1, y + 1, x + width - 1, y + height - 1, 0xFF24201D);
+
+        if (quota <= 0) return;
+
+        double curRatio = Math.min(2.0, (double) cur / quota);
+        int curWidth = (int) Math.round((curRatio / 2.0) * (width - 2));
+
+        // 1. 实心层
+        if (curWidth > 0) {
+            int fillBaseWidth = Math.min(curWidth, (width - 2) / 2);
+            graphics.fill(x + 1, y + 1, x + 1 + fillBaseWidth, y + height - 1, baseColor);
+
+            // 100%~200% 溢出叠加琥珀橙色
+            if (curWidth > (width - 2) / 2) {
+                graphics.fill(x + 1 + (width - 2) / 2, y + 1, x + 1 + curWidth, y + height - 1, 0xFFE68A00);
+            }
+        }
+
+        // 2. 虚化预估条 (Ghost Bar)：半透明呼吸闪烁 (alpha 0.45 ~ 0.75)
+        if (delta > 0) {
+            double nextRatio = Math.min(2.0, (double) (cur + delta) / quota);
+            int nextWidth = (int) Math.round((nextRatio / 2.0) * (width - 2));
+            int ghostStart = Math.min(curWidth, width - 2);
+            int ghostEnd = Math.min(nextWidth, width - 2);
+
+            if (ghostEnd > ghostStart) {
+                float alpha = 0.45f + 0.30f * (0.5f + 0.5f * (float) Math.sin(animTick * 0.18f));
+                int alphaInt = ((int) (alpha * 255.0f)) << 24;
+                int ghostColor = alphaInt | (cur + delta > quota ? 0x00FFAA00 : 0x0055FF55);
+                graphics.fill(x + 1 + ghostStart, y + 1, x + 1 + ghostEnd, y + height - 1, ghostColor);
+            }
+        }
+
+        // 100% 平衡线标尺
+        int markX = x + width / 2;
+        graphics.fill(markX, y, markX + 1, y + height, 0xFFFFFFFF);
+    }
+
+    private void renderShopContentBg(GuiGraphics graphics, int mouseX, int mouseY) {
+        int left = this.leftPos;
+        int top = this.topPos;
+
+        List<DisplayTrade> trades = getDisplayTrades();
+        int totalTrades = trades.size();
+        int maxScrollRows = Math.max(0, (totalTrades + 2) / 3 - 3);
+        if (scrollRow > maxScrollRows) scrollRow = maxScrollRows;
+        if (scrollRow < 0) scrollRow = 0;
+
+        // 4.2 3×3 商品网格 (x=8, y=42, 62×29 px)
+        int startIndex = scrollRow * 3;
+        int endIndex = Math.min(totalTrades, startIndex + 9);
+        hoveredTradeIndex = -1;
+
+        for (int i = startIndex; i < endIndex; i++) {
+            DisplayTrade dt = trades.get(i);
+            int idxInPage = i - startIndex;
+            int col = idxInPage % 3;
+            int row = idxInPage / 3;
+
+            int tileX = left + 8 + col * 65;
+            int tileY = top + 42 + row * 32;
+
+            boolean isHovered = mouseX >= tileX && mouseX <= tileX + 62 && mouseY >= tileY && mouseY <= tileY + 29;
+            if (isHovered) {
+                hoveredTradeIndex = dt.originalIndex();
+            }
+
+            boolean canAfford = menu.getClientPoints() >= dt.trade().cost();
+            boolean inStock = dt.trade().stock() > 0;
+
+            // 砖块底色与边框状态分层
+            int bgColor = !inStock ? 0xFF181615 : (!canAfford ? 0xFF201D1B : (isHovered ? 0xFF352F2B : 0xFF26221F));
+            int borderColor = isHovered && inStock && canAfford ? 0xFFFFD75E : 0xFF141210;
+
+            drawBeveledBox(graphics, tileX, tileY, 62, 29, bgColor, 0xFF4A433D, borderColor);
+
+            // 左侧商品图标 (tileX + 5, tileY + 6)
+            graphics.renderItem(dt.trade().result(), tileX + 5, tileY + 6);
+            graphics.renderItemDecorations(this.font, dt.trade().result(), tileX + 5, tileY + 6);
+
+            // 右上价格与右下库存文本
+            String priceStr = "🪙 " + dt.trade().cost();
+            int priceColor = canAfford ? 0xFFFFD75E : 0xFFFF5555;
+            graphics.drawString(this.font, priceStr, tileX + 24, tileY + 5, priceColor, false);
+
+            String stockStr = inStock ? "余 " + dt.trade().stock() : "售罄";
+            int stockColor = inStock ? 0xFFAAAAAA : 0xFFFF5555;
+            graphics.drawString(this.font, stockStr, tileX + 24, tileY + 16, stockColor, false);
+        }
+
+        // 4.3 离散行步进滚动条 (x=205, y=42, w=6, h=93)
+        graphics.fill(left + 205, top + 42, left + 211, top + 135, 0xFF141210);
+        graphics.fill(left + 206, top + 43, left + 210, top + 134, 0xFF1D1A18);
+
+        if (maxScrollRows > 0) {
+            int trackH = 91;
+            int thumbH = Math.max(16, trackH / (maxScrollRows + 1));
+            int thumbY = top + 43 + (int) (((float) scrollRow / maxScrollRows) * (trackH - thumbH));
+            graphics.fill(left + 206, thumbY, left + 210, thumbY + thumbH, 0xFF4A433D);
+            graphics.fill(left + 206, thumbY, left + 209, thumbY + thumbH - 1, 0xFF706760);
+        } else {
+            // 商品不足 9 个时滑块锁定
+            graphics.fill(left + 206, top + 43, left + 210, top + 134, 0xFF2A2623);
+        }
+    }
+
+    // ── 渲染文本、动态积分预览与 Tooltip ──────────────────────────────────────
 
     @Override
     protected void renderLabels(GuiGraphics graphics, int mouseX, int mouseY) {
         if (traveler == null) return;
 
-        // 顶部标题
-        if (menu.isClientCompletedTriple() || traveler.isCompletedTriple()) {
-            graphics.drawString(this.font, "§6★ 盛大贸易大满贯达成！享有全城声望尊荣 ★", 10, 8, 0xFFCC00);
+        // 1. 公共顶栏 (y = 20 ~ 37)
+        // 左侧 NPC 标题（绝不做大满贯文字/图标提示）
+        graphics.drawString(this.font, traveler.getDisplayName().getString(), 8, 25, 0xFFE0D8D0, false);
+
+        // 右侧可用积分动态预览区 (x = 212 右对齐, y = 25)
+        renderDynamicPointsPreview(graphics);
+
+        // 2. 供货页文本渲染
+        if (currentTab == Tab.SUPPLY) {
+            renderSupplyLabels(graphics);
+        }
+
+        // 3. 即时 Toast 提示渲染 (例如满包拦截提示)
+        if (toastTicks > 0 && toastMsg != null) {
+            int tw = this.font.width(toastMsg);
+            int tx = (this.imageWidth - tw) / 2;
+            graphics.fill(tx - 3, 134, tx + tw + 3, 146, 0xEE141210);
+            graphics.drawString(this.font, toastMsg, tx, 136, 0xFFFF5555, false);
+        }
+    }
+
+    private void renderDynamicPointsPreview(GuiGraphics graphics) {
+        int curPts = menu.getClientPoints();
+        String baseStr = "🪙 " + curPts;
+
+        if (currentTab == Tab.SUPPLY && previewResult.totalPoints() > 0) {
+            int add = previewResult.totalPoints();
+            int base = previewResult.basePoints();
+
+            if (add == base) {
+                // 平价收购
+                String full = baseStr + "  §a+" + add;
+                graphics.drawString(this.font, full, 212 - this.font.width(full), 25, 0xFFFFFFFF, false);
+            } else if (add > base) {
+                // 溢价收购：基准分灰字删除线 + 亮绿最终分
+                String p1 = baseStr + "  §8~~+" + base + "~~ ";
+                String p2 = "§55FF55+" + add;
+                int fullW = this.font.width(baseStr + "  +" + base + " +" + add);
+                int startX = 212 - fullW;
+                graphics.drawString(this.font, p1, startX, 25, 0xFF8A8A8A, false);
+                graphics.drawString(this.font, "§a+" + add, startX + this.font.width(p1), 25, 0xFF55FF55, false);
+            } else {
+                // 饱和贬值：基准分灰字删除线 + 橙黄最终分
+                String p1 = baseStr + "  §8~~+" + base + "~~ ";
+                int fullW = this.font.width(baseStr + "  +" + base + " +" + add);
+                int startX = 212 - fullW;
+                graphics.drawString(this.font, p1, startX, 25, 0xFF8A8A8A, false);
+                graphics.drawString(this.font, "§6+" + add, startX + this.font.width(p1), 25, 0xFFFFAA00, false);
+            }
+        } else if (currentTab == Tab.SHOP && hoveredTradeIndex >= 0) {
+            // 商店悬停商品：预览扣分
+            TravelerSyncPayload.SyncedTrade tr = null;
+            for (TravelerSyncPayload.SyncedTrade t : menu.getClientTrades()) {
+                if (menu.getClientTrades().indexOf(t) == hoveredTradeIndex) {
+                    tr = t;
+                    break;
+                }
+            }
+            if (tr == null && traveler != null && hoveredTradeIndex < traveler.getActiveTrades().size()) {
+                TravelerEntity.ActiveTrade at = traveler.getActiveTrades().get(hoveredTradeIndex);
+                tr = new TravelerSyncPayload.SyncedTrade(at.result(), at.cost(), at.stock());
+            }
+
+            if (tr != null) {
+                int cost = tr.cost();
+                boolean canAfford = curPts >= cost;
+                String decStr = (canAfford ? "§e -" : "§c -") + cost;
+                String full = baseStr + decStr;
+                graphics.drawString(this.font, full, 212 - this.font.width(baseStr + " -" + cost), 25, 0xFFFFFFFF, false);
+            } else {
+                graphics.drawString(this.font, baseStr, 212 - this.font.width(baseStr), 25, 0xFFFFD75E, false);
+            }
         } else {
-            graphics.drawString(this.font, "§e" + traveler.getDisplayName().getString(), 10, 8, 0xFFFFFF);
+            graphics.drawString(this.font, baseStr, 212 - this.font.width(baseStr), 25, 0xFFFFD75E, false);
         }
+    }
 
-        // 剩余逗留时间
-        int secs = traveler.getRemainingTicks() / 20;
-        int mins = secs / 60;
-        graphics.drawString(this.font, "§7⏳ " + String.format("%02d:%02d", mins, secs % 60), 246, 8, 0xAAAAAA);
+    private void renderSupplyLabels(GuiGraphics graphics) {
+        if (traveler == null) return;
 
-        // ── 左侧面板文本 (采用左对齐标签 + 右对齐短徽章，杜绝重叠) ──
-        double wMul = TravelerEntity.getMultiplier(traveler.getCurrentWealth(), traveler.getWealthQuota());
-        String wText = "§e💰 财富: " + traveler.getCurrentWealth() + "/" + traveler.getWealthQuota();
-        String wBadge = TravelerEntity.getShortMultiplierBadge(wMul);
-        graphics.drawString(this.font, wText, 12, 78, 0xFFD700);
-        graphics.drawString(this.font, wBadge, 108 - this.font.width(wBadge), 78, 0xFFFFFF);
+        // 3 条需求行 (财富 / 食物 / 特需)
+        renderNeedRowLabels(graphics, 0, traveler.getCurrentWealth(), traveler.getWealthQuota(), previewResult.deltaWealth());
+        renderNeedRowLabels(graphics, 1, traveler.getCurrentFood(), traveler.getFoodQuota(), previewResult.deltaFood());
+        renderNeedRowLabels(graphics, 2, traveler.getCurrentSpecial(), traveler.getSpecialQuota(), previewResult.deltaSpecial());
+    }
 
-        double fMul = TravelerEntity.getMultiplier(traveler.getCurrentFood(), traveler.getFoodQuota());
-        String fText = "§a🍖 食物: " + traveler.getCurrentFood() + "/" + traveler.getFoodQuota();
-        String fBadge = TravelerEntity.getShortMultiplierBadge(fMul);
-        graphics.drawString(this.font, fText, 12, 98, 0x55FF55);
-        graphics.drawString(this.font, fBadge, 108 - this.font.width(fBadge), 98, 0xFFFFFF);
+    private void renderNeedRowLabels(GuiGraphics graphics, int rowIdx, int cur, int quota, int delta) {
+        int rowY = 44 + rowIdx * 20;
 
-        double sMul = TravelerEntity.getMultiplier(traveler.getCurrentSpecial(), traveler.getSpecialQuota());
-        ItemStack sItem = traveler.getSpecialItem();
-        String sName = sItem.isEmpty() ? "特需" : sItem.getHoverName().getString();
-        if (sName.length() > 3) sName = sName.substring(0, 3) + "…";
-        String sText = "§d🔮 " + sName + ": " + traveler.getCurrentSpecial() + "/" + traveler.getSpecialQuota();
-        String sBadge = TravelerEntity.getShortMultiplierBadge(sMul);
-        graphics.drawString(this.font, sText, 12, 118, 0xFF55FF);
-        graphics.drawString(this.font, sBadge, 108 - this.font.width(sBadge), 118, 0xFFFFFF);
+        // 1. 类别物品图标 (x=64, w=16)
+        ItemStack iconStack = rowIdx == 0 ? new ItemStack(Items.EMERALD)
+                : (rowIdx == 1 ? new ItemStack(Items.BREAD) : traveler.getSpecialItem());
+        if (iconStack.isEmpty()) iconStack = new ItemStack(Items.COMPASS);
+        graphics.renderItem(iconStack, 64, rowY);
 
-        // 左下角大满贯提示
-        graphics.drawString(this.font, "§6★ 贸易大满贯 ★", 16, 154, 0xFFAA00);
-        graphics.drawString(this.font, "§7三项均达 100% 满配", 16, 168, 0x888888);
-        graphics.drawString(this.font, "§7城镇声望 +100", 16, 180, 0x888888);
-        graphics.drawString(this.font, "§7并颁发欢呼信物", 16, 192, 0x888888);
+        // 2. 2 字行情词 (x=82, w=22)
+        String term = TravelerEntity.getMarketTerm(cur, quota);
+        int termColor = TravelerEntity.getMarketTermColor(cur, quota);
+        graphics.drawString(this.font, term, 83, rowY + 5, termColor, false);
 
-        // ── 右侧面板文本 ──
-        List<TravelerSyncPayload.SyncedTrade> trades = menu.getClientTrades();
-        int totalTrades = trades.size();
-        int maxPages = Math.max(1, (totalTrades + ITEMS_PER_PAGE - 1) / ITEMS_PER_PAGE);
-
-        int startIndex = page * ITEMS_PER_PAGE;
-        int endIndex = Math.min(totalTrades, startIndex + ITEMS_PER_PAGE);
-
-        // 渲染商品卡片内容
-        for (int i = startIndex; i < endIndex; i++) {
-            TravelerSyncPayload.SyncedTrade tr = trades.get(i);
-            int idxInPage = i - startIndex;
-            int col = idxInPage % 2;
-            int row = idxInPage / 2;
-
-            int cardX = 118 + col * 88;
-            int cardY = 26 + row * 34;
-
-            // 渲染商品物品图标与角标
-            graphics.renderItem(tr.result(), cardX + 3, cardY + 7);
-            graphics.renderItemDecorations(this.font, tr.result(), cardX + 3, cardY + 7);
-
-            // 价格与库存
-            graphics.drawString(this.font, "§e" + tr.cost() + " 🪙", cardX + 22, cardY + 5, 0xFFFFFF);
-            String stockStr = tr.stock() > 0 ? "§7余 " + tr.stock() : "§c售罄";
-            graphics.drawString(this.font, stockStr, cardX + 22, cardY + 16, tr.stock() > 0 ? 0x888888 : 0xFF5555);
+        // 3. 数值增量读数 (x=161, w=52)
+        if (quota > 0 && cur >= quota * 2) {
+            graphics.drawString(this.font, "已满", 161, rowY + 5, 0xFFFF5555, false);
+        } else if (delta > 0) {
+            String s = cur + "/" + quota + " ";
+            graphics.drawString(this.font, s, 161, rowY + 5, 0xFFCCCCCC, false);
+            int incColor = (cur + delta > quota) ? 0xFFFFAA00 : 0xFF55FF55;
+            graphics.drawString(this.font, "+" + delta, 161 + this.font.width(s), rowY + 5, incColor, false);
+        } else {
+            graphics.drawString(this.font, cur + "/" + quota, 161, rowY + 5, 0xFFAAAAAA, false);
         }
-
-        // 翻页指示器 (位于翻页按钮中间)
-        if (maxPages > 1) {
-            String pageStr = (page + 1) + " / " + maxPages;
-            graphics.drawString(this.font, pageStr, 248 - this.font.width(pageStr) / 2, 98, 0xAAAAAA);
-        }
-
-        // 提交物资区域标题与可用积分 (位于托盘上方，清晰不拥挤)
-        graphics.drawString(this.font, "§6🪙 可用积分: §e" + menu.getClientPoints() + " 点", 123, 99, 0xFFFFFF);
     }
 
     @Override
@@ -295,75 +550,248 @@ public class TravelerScreen extends AbstractContainerScreen<TravelerMenu> {
         int left = this.leftPos;
         int top = this.topPos;
 
-        // 鼠标悬停在左侧三大需求进度条时显示完整汇率与说明 Tooltip
-        if (traveler != null && mouseX >= left + 10 && mouseX <= left + 110) {
-            if (mouseY >= top + 76 && mouseY <= top + 94) {
-                double mul = TravelerEntity.getMultiplier(traveler.getCurrentWealth(), traveler.getWealthQuota());
-                graphics.renderTooltip(this.font, List.of(
-                        Component.literal("§e【财富需求】"),
-                        Component.literal("§7当前提交: " + traveler.getCurrentWealth() + " / 配额: " + traveler.getWealthQuota()),
-                        Component.literal("§f当前收购汇率: " + TravelerEntity.getMultiplierBadge(mul)),
-                        Component.literal("§8支持绿宝石、金锭、钻石、下界合金等贵金属，随收购逐步衰减")
-                ), Optional.empty(), mouseX, mouseY);
-            } else if (mouseY >= top + 96 && mouseY <= top + 114) {
-                double mul = TravelerEntity.getMultiplier(traveler.getCurrentFood(), traveler.getFoodQuota());
-                graphics.renderTooltip(this.font, List.of(
-                        Component.literal("§a【食品需求】"),
-                        Component.literal("§7当前提交: " + traveler.getCurrentFood() + " / 配额: " + traveler.getFoodQuota()),
-                        Component.literal("§f当前收购汇率: " + TravelerEntity.getMultiplierBadge(mul)),
-                        Component.literal("§8支持各类可食用食物，依营养与饱和度核算，随收购逐步衰减")
-                ), Optional.empty(), mouseX, mouseY);
-            } else if (mouseY >= top + 116 && mouseY <= top + 134) {
-                double mul = TravelerEntity.getMultiplier(traveler.getCurrentSpecial(), traveler.getSpecialQuota());
+        // 1. 悬停侧边引导板说明文案
+        if (showGuide && mouseX >= left - 138 && mouseX <= left - 18 && mouseY >= top + 16 && mouseY <= top + 144) {
+            renderGuidePanelText(graphics, left - 134, top + 22);
+        }
+
+        // 2. 悬停右上角积分预览区 Tooltip
+        if (mouseX >= left + 140 && mouseX <= left + 214 && mouseY >= top + 20 && mouseY <= top + 36) {
+            renderPointsTooltip(graphics, mouseX, mouseY);
+        }
+
+        // 3. 悬停供货行 Tooltip
+        if (currentTab == Tab.SUPPLY && traveler != null && mouseX >= left + 64 && mouseX <= left + 214) {
+            if (mouseY >= top + 44 && mouseY <= top + 62) {
+                renderNeedTooltip(graphics, "财富需求", "收购金锭、绿宝石、钻石与下界合金", traveler.getCurrentWealth(), traveler.getWealthQuota(), previewResult.deltaWealth(), mouseX, mouseY);
+            } else if (mouseY >= top + 64 && mouseY <= top + 82) {
+                renderNeedTooltip(graphics, "食物需求", "收购各类高营养与高饱食度食品", traveler.getCurrentFood(), traveler.getFoodQuota(), previewResult.deltaFood(), mouseX, mouseY);
+            } else if (mouseY >= top + 84 && mouseY <= top + 102) {
                 ItemStack sItem = traveler.getSpecialItem();
-                Component sComp = sItem.isEmpty() ? Component.literal("无") : sItem.getHoverName();
-                graphics.renderTooltip(this.font, List.of(
-                        Component.literal("§d【行商特需货品】"),
-                        Component.literal("§f指定物资: ").append(sComp),
-                        Component.literal("§7当前提交: " + traveler.getCurrentSpecial() + " / 配额: " + traveler.getSpecialQuota()),
-                        Component.literal("§f当前收购汇率: " + TravelerEntity.getMultiplierBadge(mul)),
-                        Component.literal("§8收购特需物品可快速获得高额积分与声望！")
-                ), Optional.empty(), mouseX, mouseY);
+                String specName = sItem.isEmpty() ? "特需指定物品" : sItem.getHoverName().getString();
+                renderNeedTooltip(graphics, "特需货单", "指定收购: " + specName, traveler.getCurrentSpecial(), traveler.getSpecialQuota(), previewResult.deltaSpecial(), mouseX, mouseY);
             }
         }
 
-        // 鼠标悬停在提交托盘空白处时显示批量提交说明 Tooltip
-        if (mouseX >= left + 122 && mouseX <= left + 212 && mouseY >= top + 112 && mouseY <= top + 130) {
-            boolean hasAny = false;
-            for (int i = 0; i < 5; i++) {
-                if (!menu.getInputContainer().getItem(i).isEmpty()) {
-                    hasAny = true;
+        // 4. 悬停商店商品卡片 Tooltip（附带左键/Shift 提示）
+        if (currentTab == Tab.SHOP) {
+            List<DisplayTrade> trades = getDisplayTrades();
+            int startIndex = scrollRow * 3;
+            int endIndex = Math.min(trades.size(), startIndex + 9);
+
+            for (int i = startIndex; i < endIndex; i++) {
+                DisplayTrade dt = trades.get(i);
+                int idxInPage = i - startIndex;
+                int col = idxInPage % 3;
+                int row = idxInPage / 3;
+                int tileX = left + 8 + col * 65;
+                int tileY = top + 42 + row * 32;
+
+                if (mouseX >= tileX && mouseX <= tileX + 62 && mouseY >= tileY && mouseY <= tileY + 29) {
+                    List<Component> tooltip = new ArrayList<>(getTooltipFromContainerItem(dt.trade().result()));
+                    tooltip.add(Component.empty());
+                    tooltip.add(Component.literal("§6🪙 单价: §e" + dt.trade().cost() + " 积分 §7| §f库存: §e" + dt.trade().stock()));
+                    tooltip.add(Component.literal("§7[左键] 兑换 ×1  |  [Shift+左键] 兑换全部"));
+                    graphics.renderComponentTooltip(this.font, tooltip, mouseX, mouseY);
                     break;
                 }
             }
-            if (!hasAny) {
-                graphics.renderTooltip(this.font, List.of(
-                        Component.literal("§f【5格多物资提交托盘】"),
-                        Component.literal("§7可任意放入财富、食物或特需货品，点击一键全部提交。"),
-                        Component.literal("§7超出 200% 饱和上限或不符物资将保留在槽内，关闭页面自动返还。")
-                ), Optional.empty(), mouseX, mouseY);
+        }
+    }
+
+    private void renderGuidePanelText(GuiGraphics graphics, int x, int y) {
+        if (currentTab == Tab.SUPPLY) {
+            graphics.drawString(this.font, "§6【商队供货行情】", x, y, 0xFFE0D8D0, false);
+            graphics.drawString(this.font, "§7· 托盘支持任意混放", x, y + 14, 0xFFAAAAAA, false);
+            graphics.drawString(this.font, "§7· 紧缺/紧俏享溢价加成", x, y + 26, 0xFFAAAAAA, false);
+            graphics.drawString(this.font, "§7· 过量需求将阶梯贬值", x, y + 38, 0xFFAAAAAA, false);
+            graphics.drawString(this.font, "§7· 达200%拒收后停扣", x, y + 50, 0xFFAAAAAA, false);
+            graphics.drawString(this.font, "§7· 余量关窗安全退还", x, y + 62, 0xFFAAAAAA, false);
+        } else {
+            graphics.drawString(this.font, "§6【商店兑换指南】", x, y, 0xFFE0D8D0, false);
+            graphics.drawString(this.font, "§7· 右上角悬停预览扣分", x, y + 14, 0xFFAAAAAA, false);
+            graphics.drawString(this.font, "§7· 左键兑换 1 件商品", x, y + 26, 0xFFAAAAAA, false);
+            graphics.drawString(this.font, "§7· Shift+左键 批量买满", x, y + 38, 0xFFAAAAAA, false);
+            graphics.drawString(this.font, "§7· 满包或分不足时拦截", x, y + 50, 0xFFAAAAAA, false);
+            graphics.drawString(this.font, "§7· 售罄商品自动沉底", x, y + 62, 0xFFAAAAAA, false);
+        }
+    }
+
+    private void renderPointsTooltip(GuiGraphics graphics, int mouseX, int mouseY) {
+        List<Component> list = new ArrayList<>();
+        list.add(Component.literal("§6【商队可用积分】"));
+        list.add(Component.literal("§f当前持有: §e" + menu.getClientPoints() + " 🪙"));
+        if (currentTab == Tab.SUPPLY && previewResult.totalPoints() > 0) {
+            list.add(Component.empty());
+            list.add(Component.literal("§a【预计本次交付】"));
+            list.add(Component.literal("§7基础平价值: §f" + previewResult.basePoints() + " 点"));
+            list.add(Component.literal("§7实算获得分: §e+" + previewResult.totalPoints() + " 点"));
+        }
+        graphics.renderComponentTooltip(this.font, list, mouseX, mouseY);
+    }
+
+    private void renderNeedTooltip(GuiGraphics graphics, String title, String desc, int cur, int quota, int delta, int mouseX, int mouseY) {
+        List<Component> list = new ArrayList<>();
+        list.add(Component.literal("§e【" + title + "】"));
+        list.add(Component.literal("§7" + desc));
+        list.add(Component.literal("§f满足进度: " + cur + " / " + quota + (delta > 0 ? " §a(+" + delta + ")" : "")));
+        list.add(Component.literal("§f行情评估: " + TravelerEntity.getMarketTerm(cur, quota)));
+        graphics.renderComponentTooltip(this.font, list, mouseX, mouseY);
+    }
+
+    // ── 鼠标点击、快捷键与滚动处理 ──────────────────────────────────────────
+
+    @Override
+    public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        int left = this.leftPos;
+        int top = this.topPos;
+
+        // 商店商品卡片点击购买
+        if (currentTab == Tab.SHOP && button == 0) {
+            List<DisplayTrade> trades = getDisplayTrades();
+            int startIndex = scrollRow * 3;
+            int endIndex = Math.min(trades.size(), startIndex + 9);
+
+            for (int i = startIndex; i < endIndex; i++) {
+                DisplayTrade dt = trades.get(i);
+                int idxInPage = i - startIndex;
+                int col = idxInPage % 3;
+                int row = idxInPage / 3;
+                int tileX = left + 8 + col * 65;
+                int tileY = top + 42 + row * 32;
+
+                if (mouseX >= tileX && mouseX <= tileX + 62 && mouseY >= tileY && mouseY <= tileY + 29) {
+                    executeBuy(dt);
+                    return true;
+                }
+            }
+
+            // 滚动条轨道点击
+            if (mouseX >= left + 205 && mouseX <= left + 211 && mouseY >= top + 42 && mouseY <= top + 135) {
+                isDraggingScrollBar = true;
+                return true;
             }
         }
 
-        // 鼠标悬停在商品卡片图标上时展示完整物品 Tooltip
-        List<TravelerSyncPayload.SyncedTrade> trades = menu.getClientTrades();
-        int totalTrades = trades.size();
-        int startIndex = page * ITEMS_PER_PAGE;
-        int endIndex = Math.min(totalTrades, startIndex + ITEMS_PER_PAGE);
+        return super.mouseClicked(mouseX, mouseY, button);
+    }
 
-        for (int i = startIndex; i < endIndex; i++) {
-            TravelerSyncPayload.SyncedTrade tr = trades.get(i);
-            int idxInPage = i - startIndex;
-            int col = idxInPage % 2;
-            int row = idxInPage / 2;
+    private void executeBuy(DisplayTrade dt) {
+        if (dt.trade().stock() <= 0) {
+            setToast("该货品已经售罄！");
+            return;
+        }
 
-            int iconX = this.leftPos + 118 + col * 88 + 3;
-            int iconY = this.topPos + 26 + row * 34 + 7;
+        if (menu.getClientPoints() < dt.trade().cost()) {
+            setToast("可用积分不足！");
+            return;
+        }
 
-            if (mouseX >= iconX && mouseX <= iconX + 16 && mouseY >= iconY && mouseY <= iconY + 16) {
-                graphics.renderTooltip(this.font, tr.result(), mouseX, mouseY);
-                break;
+        if (minecraft != null && minecraft.player != null) {
+            int space = TravelerMenu.getInventorySpaceFor(minecraft.player.getInventory(), dt.trade().result());
+            if (space <= 0) {
+                setToast("背包已满，无法容纳！");
+                return;
             }
         }
+
+        boolean isShift = hasShiftDown();
+        CivilAdventureMod.CHANNEL.sendToServer(TravelerTradePayload.buyTrade(traveler.getId(), dt.originalIndex(), isShift));
+    }
+
+    @Override
+    public boolean mouseReleased(double mouseX, double mouseY, int button) {
+        isDraggingScrollBar = false;
+        return super.mouseReleased(mouseX, mouseY, button);
+    }
+
+    @Override
+    public boolean mouseDragged(double mouseX, double mouseY, int button, double dragX, double dragY) {
+        if (isDraggingScrollBar && currentTab == Tab.SHOP) {
+            int left = this.leftPos;
+            int top = this.topPos;
+            int totalTrades = getDisplayTrades().size();
+            int maxScrollRows = Math.max(0, (totalTrades + 2) / 3 - 3);
+
+            if (maxScrollRows > 0) {
+                float relY = (float) (mouseY - (top + 43));
+                float ratio = Mth.clamp(relY / 75.0f, 0.0f, 1.0f);
+                scrollRow = Math.round(ratio * maxScrollRows);
+            }
+            return true;
+        }
+        return super.mouseDragged(mouseX, mouseY, button, dragX, dragY);
+    }
+
+    @Override
+    public boolean mouseScrolled(double mouseX, double mouseY, double delta) {
+        if (currentTab == Tab.SHOP) {
+            int totalTrades = getDisplayTrades().size();
+            int maxScrollRows = Math.max(0, (totalTrades + 2) / 3 - 3);
+            if (maxScrollRows > 0) {
+                scrollRow = Mth.clamp(scrollRow - (int) Math.signum(delta), 0, maxScrollRows);
+                return true;
+            }
+        }
+        return super.mouseScrolled(mouseX, mouseY, delta);
+    }
+
+    // ── 关键防护：覆写 hasClickedOutside 防止抓物点击丢弃 ───────────────────
+
+    @Override
+    protected boolean hasClickedOutside(double mouseX, double mouseY, int guiLeft, int guiTop, int button) {
+        // 1. 左侧书签 [?] 区域 (x = -16 ~ 0, y = 20 ~ 38)
+        if (mouseX >= guiLeft - 16 && mouseX <= guiLeft && mouseY >= guiTop + 20 && mouseY <= guiTop + 38) {
+            return false;
+        }
+
+        // 2. 左侧展开的侧边引导板区域 (x = -138 ~ -18, y = 16 ~ 144)
+        if (showGuide && mouseX >= guiLeft - 138 && mouseX <= guiLeft - 18 && mouseY >= guiTop + 16 && mouseY <= guiTop + 144) {
+            return false;
+        }
+
+        // 3. 顶部页签区域 (y = 0 ~ 16)
+        if (mouseX >= guiLeft + 6 && mouseX <= guiLeft + 214 && mouseY >= guiTop && mouseY <= guiTop + 16) {
+            return false;
+        }
+
+        // 4. 上方商队交易台 (x = 0 ~ 220, y = 16 ~ 144)
+        boolean inUpper = mouseX >= guiLeft && mouseX <= guiLeft + this.imageWidth && mouseY >= guiTop + 16 && mouseY <= guiTop + 144;
+
+        // 5. 下方独立玩家背包 (x = 22 ~ 198, y = 152 ~ 242)
+        boolean inLower = mouseX >= guiLeft + 22 && mouseX <= guiLeft + 198 && mouseY >= guiTop + 152 && mouseY <= guiTop + 242;
+
+        return !inUpper && !inLower;
+    }
+
+    // ── 像素风格几何立体边框辅助绘制 ─────────────────────────────────────────
+
+    private void drawBeveledBox(GuiGraphics graphics, int x, int y, int w, int h, int bg, int light, int shadow) {
+        graphics.fill(x, y, x + w, y + h, shadow);
+        graphics.fill(x + 1, y + 1, x + w - 1, y + h - 1, bg);
+        // 上边与左边 1px 亮条
+        graphics.fill(x + 1, y + 1, x + w - 1, y + 2, light);
+        graphics.fill(x + 1, y + 1, x + 2, y + h - 1, light);
+    }
+
+    private void drawRecessedWell(GuiGraphics graphics, int x, int y, int w, int h) {
+        graphics.fill(x, y, x + w, y + h, 0xFF141210);
+        graphics.fill(x + 1, y + 1, x + w - 1, y + h - 1, 0xFF1C1917);
+        // 顶部与左侧内阴影
+        graphics.fill(x + 1, y + 1, x + w - 1, y + 2, 0xFF100E0D);
+        graphics.fill(x + 1, y + 1, x + 2, y + h - 1, 0xFF100E0D);
+        // 底部与右侧反光微亮边
+        graphics.fill(x + 1, y + h - 2, x + w - 1, y + h - 1, 0xFF352F2B);
+        graphics.fill(x + w - 2, y + 1, x + w - 1, y + h - 1, 0xFF352F2B);
+    }
+
+    private void drawRecessedSlot(GuiGraphics graphics, int x, int y) {
+        graphics.fill(x, y, x + 18, y + 18, 0xFF141210);
+        graphics.fill(x + 1, y + 1, x + 17, y + 17, 0xFF181513);
+        // 凹槽光影
+        graphics.fill(x + 1, y + 1, x + 17, y + 2, 0xFF100E0D);
+        graphics.fill(x + 1, y + 1, x + 2, y + 17, 0xFF100E0D);
+        graphics.fill(x + 1, y + 16, x + 17, y + 17, 0xFF352F2B);
+        graphics.fill(x + 16, y + 1, x + 17, y + 17, 0xFF352F2B);
     }
 }
