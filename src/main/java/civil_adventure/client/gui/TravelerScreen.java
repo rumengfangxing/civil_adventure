@@ -93,6 +93,10 @@ public class TravelerScreen extends AbstractContainerScreen<TravelerMenu> {
         }
 
         // 供货页实时重新计算托盘模拟预估
+        refreshSupplyPreview();
+    }
+
+    private void refreshSupplyPreview() {
         if (currentTab == Tab.SUPPLY && traveler != null && minecraft != null && minecraft.player != null) {
             previewResult = TravelerMenu.simulateSupply(menu.getInputContainer(), traveler, minecraft.player);
             if (deliverBtn != null) {
@@ -151,6 +155,9 @@ public class TravelerScreen extends AbstractContainerScreen<TravelerMenu> {
             deliverBtn.active = previewResult.hasAnyValid() && previewResult.totalConsumed() > 0;
             addRenderableWidget(deliverBtn);
         }
+
+        // 切换或重建时立即零延迟刷新预估
+        refreshSupplyPreview();
     }
 
     private void switchTab(Tab tab) {
@@ -501,15 +508,12 @@ public class TravelerScreen extends AbstractContainerScreen<TravelerMenu> {
                 graphics.drawString(this.font, full, 212 - this.font.width(full), 25, 0xFFFFFFFF, false);
             }
         } else if (currentTab == Tab.SHOP && hoveredTradeIndex >= 0) {
-            // 商店悬停商品：预览扣分
+            // 商店悬停商品：预览扣分 (O(1) 直接下标访问，杜绝 record 值匹配碰撞)
             TravelerSyncPayload.SyncedTrade tr = null;
-            for (TravelerSyncPayload.SyncedTrade t : menu.getClientTrades()) {
-                if (menu.getClientTrades().indexOf(t) == hoveredTradeIndex) {
-                    tr = t;
-                    break;
-                }
-            }
-            if (tr == null && traveler != null && hoveredTradeIndex < traveler.getActiveTrades().size()) {
+            List<TravelerSyncPayload.SyncedTrade> clientTrades = menu.getClientTrades();
+            if (hoveredTradeIndex < clientTrades.size()) {
+                tr = clientTrades.get(hoveredTradeIndex);
+            } else if (traveler != null && hoveredTradeIndex < traveler.getActiveTrades().size()) {
                 TravelerEntity.ActiveTrade at = traveler.getActiveTrades().get(hoveredTradeIndex);
                 tr = new TravelerSyncPayload.SyncedTrade(at.result(), at.cost(), at.stock());
             }

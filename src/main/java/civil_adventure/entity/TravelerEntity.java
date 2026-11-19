@@ -77,7 +77,7 @@ public class TravelerEntity extends PathfinderMob implements MenuProvider {
     private String professionId = "trader";
     private final List<ActiveTrade> activeTrades = new ArrayList<>();
     private final Map<UUID, Integer> pointsByPlayer = new HashMap<>();
-    private Player tradingPlayer = null;
+    private final Set<UUID> tradingPlayerIds = new LinkedHashSet<>();
 
     public TravelerEntity(EntityType<? extends PathfinderMob> type, Level level) {
         super(type, level);
@@ -195,7 +195,8 @@ public class TravelerEntity extends PathfinderMob implements MenuProvider {
         if (ratio <= 0.75) return 1.25;
         if (ratio <= 1.00) return 1.0;
         if (ratio <= 1.50) return 0.8;
-        if (ratio <= 2.00) return 0.5;
+        // 【修复 UI-02】严格小于 2.00，与 getMarketTerm (ratio >= 2.0 -> "拒收") 及 UI (cur >= quota * 2 -> "已满") 保持 100% 一致
+        if (ratio < 2.00) return 0.5;
         return 0.0;
     }
 
@@ -243,16 +244,20 @@ public class TravelerEntity extends PathfinderMob implements MenuProvider {
         return 0xFFFFAA00;
     }
 
-    public void setTradingPlayer(Player player) {
-        this.tradingPlayer = player;
+    public void addTradingPlayer(Player player) {
+        if (player != null) {
+            this.tradingPlayerIds.add(player.getUUID());
+        }
     }
 
-    public Player getTradingPlayer() {
-        return this.tradingPlayer;
+    public void removeTradingPlayer(Player player) {
+        if (player != null) {
+            this.tradingPlayerIds.remove(player.getUUID());
+        }
     }
 
     public boolean isTrading() {
-        return this.tradingPlayer != null && this.tradingPlayer.isAlive() && this.distanceToSqr(this.tradingPlayer) <= 64.0;
+        return !this.tradingPlayerIds.isEmpty();
     }
 
     // ── 积分管理与消费 ────────────────────────────────────────────────────────
@@ -279,7 +284,7 @@ public class TravelerEntity extends PathfinderMob implements MenuProvider {
     @Override
     protected InteractionResult mobInteract(Player player, InteractionHand hand) {
         if (hand == InteractionHand.MAIN_HAND && !this.level().isClientSide() && player instanceof ServerPlayer sPlayer) {
-            this.setTradingPlayer(sPlayer);
+            this.addTradingPlayer(sPlayer);
             NetworkHooks.openScreen(sPlayer, this, buf -> buf.writeInt(this.getId()));
             return InteractionResult.SUCCESS;
         }
@@ -303,12 +308,21 @@ public class TravelerEntity extends PathfinderMob implements MenuProvider {
         super.tick();
 
         if (!this.level().isClientSide()) {
-            if (this.tradingPlayer != null) {
-                if (!this.tradingPlayer.isAlive() || this.distanceToSqr(this.tradingPlayer) > 64.0) {
-                    this.tradingPlayer = null;
-                } else {
+            if (!this.tradingPlayerIds.isEmpty()) {
+                Player focusTarget = null;
+                Iterator<UUID> it = this.tradingPlayerIds.iterator();
+                while (it.hasNext()) {
+                    Player p = this.level().getPlayerByUUID(it.next());
+                    if (p == null || !p.isAlive() || this.distanceToSqr(p) > 64.0
+                            || !(p.containerMenu instanceof TravelerMenu tm && tm.getTraveler() == this)) {
+                        it.remove();
+                    } else if (focusTarget == null) {
+                        focusTarget = p;
+                    }
+                }
+                if (focusTarget != null) {
                     this.getNavigation().stop();
-                    this.getLookControl().setLookAt(this.tradingPlayer, 30.0F, 30.0F);
+                    this.getLookControl().setLookAt(focusTarget, 30.0F, 30.0F);
                 }
             }
 

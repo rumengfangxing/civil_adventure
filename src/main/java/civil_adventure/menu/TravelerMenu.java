@@ -57,7 +57,7 @@ public class TravelerMenu extends AbstractContainerMenu {
         this.traveler = traveler;
 
         if (traveler != null && !playerInv.player.level().isClientSide()) {
-            traveler.setTradingPlayer(playerInv.player);
+            traveler.addTradingPlayer(playerInv.player);
         }
 
         // Slots 0~4: 物资提交托盘 (5个横向槽位，仅在供货页签激活)
@@ -101,8 +101,8 @@ public class TravelerMenu extends AbstractContainerMenu {
     @Override
     public void removed(Player player) {
         super.removed(player);
-        if (traveler != null && traveler.getTradingPlayer() == player) {
-            traveler.setTradingPlayer(null);
+        if (traveler != null) {
+            traveler.removeTradingPlayer(player);
         }
         this.clearContainer(player, this.inputContainer);
     }
@@ -180,20 +180,29 @@ public class TravelerMenu extends AbstractContainerMenu {
         this.clientCompletedTriple = pkt.completedTriple;
     }
 
-    public void sendSyncToClient() {
+    public void broadcastSyncToViewers() {
         if (traveler == null) return;
-        for (ServerPlayer p : net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer().getPlayerList().getPlayers()) {
-            if (p.containerMenu == this) {
+        var server = net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer();
+        if (server == null) return;
+
+        List<TravelerSyncPayload.SyncedTrade> syncedTrades = new ArrayList<>();
+        for (TravelerEntity.ActiveTrade tr : traveler.getActiveTrades()) {
+            syncedTrades.add(new TravelerSyncPayload.SyncedTrade(tr.result().copy(), tr.cost(), tr.stock()));
+        }
+
+        for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+            if (p.containerMenu instanceof TravelerMenu menu && menu.getTraveler() == this.traveler) {
                 int pts = traveler.getPlayerPoints(p.getUUID());
-                List<TravelerSyncPayload.SyncedTrade> syncedTrades = new ArrayList<>();
-                for (TravelerEntity.ActiveTrade tr : traveler.getActiveTrades()) {
-                    syncedTrades.add(new TravelerSyncPayload.SyncedTrade(tr.result().copy(), tr.cost(), tr.stock()));
-                }
-                TravelerSyncPayload payload = new TravelerSyncPayload(traveler.getId(), pts, syncedTrades, traveler.isCompletedTriple());
+                TravelerSyncPayload payload = new TravelerSyncPayload(
+                        traveler.getId(), pts, syncedTrades, traveler.isCompletedTriple()
+                );
                 CivilAdventureMod.CHANNEL.send(PacketDistributor.PLAYER.with(() -> p), payload);
-                break;
             }
         }
+    }
+
+    public void sendSyncToClient() {
+        broadcastSyncToViewers();
     }
 
     // ── 供货顺序模拟预估纯计算模型（客户端与服务端绝对一致） ────────────────
@@ -392,7 +401,7 @@ public class TravelerMenu extends AbstractContainerMenu {
             );
         }
 
-        sendSyncToClient();
+        broadcastSyncToViewers();
     }
 
     // ── 货品兑换（支持单件兑换与 Shift 批量买满） ──────────────────────────
@@ -452,7 +461,7 @@ public class TravelerMenu extends AbstractContainerMenu {
         player.serverLevel().playSound(null, traveler.blockPosition(), SoundEvents.VILLAGER_YES, SoundSource.PLAYERS, 1.0F, 1.0F);
         player.sendSystemMessage(Component.literal("§a[旅客] 交易愉快！成功兑换 ").append(itemName).append(toBuy > 1 ? " §e×" + toBuy + "§a！" : "§a！"));
 
-        sendSyncToClient();
+        broadcastSyncToViewers();
     }
 
     public static int getInventorySpaceFor(Inventory inv, ItemStack target) {
