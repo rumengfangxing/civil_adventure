@@ -1,9 +1,9 @@
 # Civil Adventure 1.5.0 — Phase 3 远疆商队行商 UI 重构与贸易交互审查报告
 
 > **审查范围**：远疆商队行商（`TravelerEntity`）交易台物理双窗重构、双页签分流、供求模拟预估、离散行步进滚动商店、分段引导板及交互加固  
-> **涉及 Commit 脉络**：`0f75741` $\rightarrow$ `67cbc3c` $\rightarrow$ `a68ceb8` $\rightarrow$ `e5b7e95`  
-> **代码变动统计**：5 个核心文件，`+1,128` 行新增，`-281` 行精简重构  
-> **构建状态**：离线编译与重混淆打包通过（`BUILD SUCCESSFUL in 10s`），JAR 已部署至测试整合包  
+> **涉及 Commit 脉络**：`0f75741` $\rightarrow$ `67cbc3c` $\rightarrow$ `a68ceb8` $\rightarrow$ `e5b7e95` $\rightarrow$ `7f3b67c`  
+> **代码变动统计**：5 个核心文件，`+1,190` 行新增，`-316` 行精简重构  
+> **构建状态**：离线编译与重混淆打包通过（`BUILD SUCCESSFUL in 9s`），JAR 已部署至测试整合包  
 
 ---
 
@@ -28,6 +28,7 @@ gitGraph
    commit id: "67cbc3c" tag: "Multi-Slot-&-Lock"
    commit id: "a68ceb8" tag: "Caravan-Desk-Overhaul"
    commit id: "e5b7e95" tag: "Guide-Pagination-&-Polish"
+   commit id: "7f3b67c" tag: "UI-Review-Issues-Resolved"
 ```
 
 ### Commit 1: `67cbc3c` — 交易锁、5格托盘与购买空气漏洞修复
@@ -66,6 +67,17 @@ gitGraph
 * **新增 3 页分段翻页引导**：在侧板底部新增 `[ ◀ ]  1 / 3  [ ▶ ]` 控制栏，分 3 章节完整阐明供货基础、弹性汇率、商店与大满贯。
 * **积分展示清爽化**：彻底移除破坏视觉的 Markdown `~~` 划线杠字，改为干净优雅的 RPG 风格标注（`🪙 19  +14 (贬值)` / `🪙 19  +25 (溢价)`）。
 * **彻底根除 3D 模型悬浮名称**：在实体模型渲染时临时将 customName 和 visibility 置空并在 `finally` 恢复，100% 消除展台内漂浮的 NPC 姓名。
+
+### Commit 4: `7f3b67c` — 审查闭环：多人交易锁、200%临界点、O(1)预览与零延迟刷新（UI-01 ~ UI-05）
+* **UI-01 / UI-05 多人安全交易锁与实时全员同步**：
+  - 将 `TravelerEntity` 单一 `tradingPlayer` 升级为 `Set<UUID> tradingPlayerIds`，多人同时交互不互相抢锁覆盖；
+  - `TravelerMenu` 实现 `broadcastSyncToViewers()`，当任一玩家交货或兑换货品后，向所有正在查看该行商界面的玩家实时同步库存与积分，彻底杜绝已售罄幽灵货品。
+* **UI-02 统一 200% 拒收边界**：
+  - 将 `TravelerEntity.getMultiplier` 临界点修正为严格 `if (ratio < 2.00) return 0.5; return 0.0;`，与 `getMarketTerm`（`ratio >= 2.0 -> "拒收"`）及 UI 行读数（`cur >= quota * 2 -> "已满"`）实现 100% 严格一致，彻底杜绝 200% 仍能吞入 1 件物品结算的漏洞。
+* **UI-03 O(1) 商店悬停扣分预览**：
+  - 移除了 `menu.getClientTrades().indexOf(t)` 循环查找，直接采用 `hoveredTradeIndex` 下标访问列表，消除 $O(N^2)$ 开销并避免 `SyncedTrade` Record 等值比较导致的悬停错位。
+* **UI-04 切页零帧延迟刷新**：
+  - 抽取 `refreshSupplyPreview()` 并在 `rebuildWidgets()` 末尾立即调用，保证切回供货页或初次开窗瞬间即可准确激活 `[◀ 交付]` 按钮并显示呼吸条。
 
 ---
 
@@ -147,7 +159,11 @@ public static SimulationResult simulateSupply(Container tray, TravelerEntity tra
 | **虚化呼吸预估条** | 放入物资时，在进度条末尾实时闪烁预估条与增量数字 | 呼吸半透明条准确指示落点，增量数字随满足度动态变色 | **PASS** |
 | **商店筛选与买满** | 开启「仅可买」仅展示买得起商品；Shift+左键买满 | 正确过滤沉底已售罄物品，Shift 准确计算最大可买量且满包安全拦截 | **PASS** |
 | **问号说明板与翻页** | 打开即常驻显示；点击 ◀/▶ 流畅切换 3 页指引 | 3页内容完整，点击有 UI 音效，手持物品点击不会丢物 | **PASS** |
-| **离线构建与打包** | `./gradlew.bat build --offline` 零告警通过 | 10秒增量编译打包成功，输出 430KB JAR | **PASS** |
+| **多人交易锁防抢锁 (UI-01/05)** | 多人同时交互商人；一人关窗不影响他人 | `Set<UUID>` 允许多人独立交互，注视首位，关窗安全注销 | **PASS** |
+| **实时全员库存广播 (UI-01)** | 玩家 A 买空库存，玩家 B 界面即刻刷新 | `broadcastSyncToViewers()` 准确广播全量活跃查看者 | **PASS** |
+| **200%临界点拒收对齐 (UI-02)** | 配额恰好 200% 时，塞入物品直接拒收不吞入 | `ratio < 2.00` 统一边界，红字已满时不再吞货结算 | **PASS** |
+| **商店悬停预览与切页 (UI-03/04)** | 悬停商品立即预览扣分；切回供货页零延迟激活交付 | $O(1)$ 下标直接访问；`rebuildWidgets` 立即刷新预估结果 | **PASS** |
+| **离线构建与打包** | `./gradlew.bat build --offline` 零告警通过 | 9秒增量编译打包成功，输出 444KB JAR | **PASS** |
 
 ---
 
