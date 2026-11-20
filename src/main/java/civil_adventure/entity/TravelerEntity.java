@@ -1,10 +1,12 @@
 package civil_adventure.entity;
 
 import civil_adventure.CivilAdventureMod;
+import civil_adventure.federation.FederationRecord;
 import civil_adventure.federation.FederationStorage;
 import civil_adventure.federation.TownHallRecord;
 import civil_adventure.menu.TravelerMenu;
 import net.minecraft.core.BlockPos;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -76,7 +78,7 @@ public class TravelerEntity extends PathfinderMob implements MenuProvider {
     private UUID townId;
     private String professionId = "trader";
     private final List<ActiveTrade> activeTrades = new ArrayList<>();
-    private final Map<UUID, Integer> pointsByPlayer = new HashMap<>();
+    private int sharedPoints = 0;
     private final Set<UUID> tradingPlayerIds = new LinkedHashSet<>();
 
     public TravelerEntity(EntityType<? extends PathfinderMob> type, Level level) {
@@ -260,21 +262,133 @@ public class TravelerEntity extends PathfinderMob implements MenuProvider {
         return !this.tradingPlayerIds.isEmpty();
     }
 
-    // ── 积分管理与消费 ────────────────────────────────────────────────────────
+    // ── 城镇共享积分管理与消费 ────────────────────────────────────────────────
+
+    public int getSharedPoints() {
+        return sharedPoints;
+    }
+
+    public void setSharedPoints(int points) {
+        this.sharedPoints = Math.max(0, points);
+    }
+
+    public void addSharedPoints(int delta) {
+        this.sharedPoints = Math.max(0, this.sharedPoints + delta);
+    }
+
+    public boolean spendSharedPoints(int cost) {
+        if (this.sharedPoints >= cost) {
+            this.sharedPoints -= cost;
+            return true;
+        }
+        return false;
+    }
 
     public int getPlayerPoints(UUID playerUuid) {
-        return pointsByPlayer.getOrDefault(playerUuid, 0);
+        return getSharedPoints();
     }
 
     public void addPlayerPoints(UUID playerUuid, int delta) {
-        pointsByPlayer.put(playerUuid, Math.max(0, getPlayerPoints(playerUuid) + delta));
+        addSharedPoints(delta);
     }
 
     public boolean spendPlayerPoints(UUID playerUuid, int cost) {
-        int cur = getPlayerPoints(playerUuid);
-        if (cur >= cost) {
-            pointsByPlayer.put(playerUuid, cur - cost);
+        return spendSharedPoints(cost);
+    }
+
+    // ── 城镇与子城镇成员特许准入校验 ──────────────────────────────────────────
+
+    public static boolean canPlayerInteractWithTraveler(TravelerEntity traveler, Player player) {
+        if (player == null) return false;
+        if (player.hasPermissions(2)) {
+            return true; // 管理员与调试权限豁免
+        }
+
+        UUID townId = traveler.getTownId();
+        if (townId == null) {
+            if (player.level() instanceof ServerLevel sLevel) {
+                FederationStorage storage = FederationStorage.get(sLevel);
+                TownHallRecord nearest = null;
+                double nearestDistSq = Double.MAX_VALUE;
+                for (TownHallRecord t : storage.getAllTowns()) {
+                    if (t.getDimension().equals(sLevel.dimension())) {
+                        double d = t.getPos().distSqr(traveler.blockPosition());
+                        if (d < nearestDistSq && d <= 64.0 * 64.0) {
+                            nearestDistSq = d;
+                            nearest = t;
+                        }
+                    }
+                }
+                if (nearest != null) {
+                    traveler.initTown(nearest);
+                    townId = nearest.getId();
+                }
+            }
+        }
+
+        if (townId == null) {
+            return true; // 纯野外独立游商，不限制交互
+        }
+
+        if (!(player.level() instanceof ServerLevel sLevel)) {
             return true;
+        }
+
+        FederationStorage storage = FederationStorage.get(sLevel);
+        TownHallRecord town = storage.getTown(townId);
+        if (town == null) {
+            return true;
+        }
+
+        UUID pUuid = player.getUUID();
+
+        // 1. 本城镇主成员校验 (领主/镇长 或 登记成员)
+        if (town.isMember(pUuid)) {
+            return true;
+        }
+
+        // 2. 本城镇安家居民校验 (床位/重生点位于领地范围内)
+        if (player instanceof ServerPlayer sPlayer && isPlayerResidentInTown(storage, town, sPlayer)) {
+            return true;
+        }
+
+        // 3. 联邦网络及下辖子城镇成员校验
+        if (town.getFederationId() != null) {
+            FederationRecord fed = storage.getFederation(town.getFederationId());
+            if (fed != null) {
+                if (fed.getLeaderUuid() != null && fed.getLeaderUuid().equals(pUuid)) {
+                    return true;
+                }
+                for (UUID subTownId : fed.getMemberTownIds()) {
+                    TownHallRecord subTown = storage.getTown(subTownId);
+                    if (subTown != null) {
+                        if (subTown.isMember(pUuid)) {
+                            return true;
+                        }
+                        if (player instanceof ServerPlayer sPlayer && isPlayerResidentInTown(storage, subTown, sPlayer)) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static boolean isPlayerResidentInTown(FederationStorage storage, TownHallRecord town, ServerPlayer player) {
+        BlockPos respawnPos = player.getRespawnPosition();
+        ResourceKey<Level> respawnDim = player.getRespawnDimension();
+        if (respawnPos != null && respawnDim != null && respawnDim.equals(town.getDimension())) {
+            int radiusChunks = 6;
+            if (town.getFederationId() != null) {
+                FederationRecord fed = storage.getFederation(town.getFederationId());
+                if (fed != null) {
+                    radiusChunks = Math.max(6, fed.calculateInfluenceRadiusChunks(storage));
+                }
+            }
+            double radiusBlocks = radiusChunks * 16.0;
+            return town.getPos().distSqr(respawnPos) <= radiusBlocks * radiusBlocks;
         }
         return false;
     }
@@ -284,6 +398,20 @@ public class TravelerEntity extends PathfinderMob implements MenuProvider {
     @Override
     protected InteractionResult mobInteract(Player player, InteractionHand hand) {
         if (hand == InteractionHand.MAIN_HAND && !this.level().isClientSide() && player instanceof ServerPlayer sPlayer) {
+            if (!canPlayerInteractWithTraveler(this, sPlayer)) {
+                String townName = "本聚落";
+                FederationStorage storage = FederationStorage.get(sPlayer.serverLevel());
+                if (this.townId != null) {
+                    TownHallRecord town = storage.getTown(this.townId);
+                    if (town != null) {
+                        townName = "【" + town.getName() + "】";
+                    }
+                }
+                sPlayer.sendSystemMessage(Component.literal("§c[商队行商] 抱歉，本商队受 " + townName + " 市政与联邦特许专营保护，仅限本聚落及所属联邦子城镇的成员进行贸易！"));
+                sPlayer.playNotifySound(SoundEvents.VILLAGER_NO, SoundSource.NEUTRAL, 1.0F, 1.0F);
+                return InteractionResult.CONSUME;
+            }
+
             this.addTradingPlayer(sPlayer);
             NetworkHooks.openScreen(sPlayer, this, buf -> buf.writeInt(this.getId()));
             return InteractionResult.SUCCESS;
@@ -413,14 +541,7 @@ public class TravelerEntity extends PathfinderMob implements MenuProvider {
         }
         tag.put("Trades", tradeList);
 
-        ListTag pointList = new ListTag();
-        for (Map.Entry<UUID, Integer> entry : pointsByPlayer.entrySet()) {
-            CompoundTag pt = new CompoundTag();
-            pt.putUUID("Player", entry.getKey());
-            pt.putInt("Points", entry.getValue());
-            pointList.add(pt);
-        }
-        tag.put("PlayerPoints", pointList);
+        tag.putInt("SharedPoints", this.sharedPoints);
     }
 
     @Override
@@ -447,13 +568,15 @@ public class TravelerEntity extends PathfinderMob implements MenuProvider {
             }
         }
 
-        this.pointsByPlayer.clear();
-        if (tag.contains("PlayerPoints", Tag.TAG_LIST)) {
+        if (tag.contains("SharedPoints")) {
+            this.sharedPoints = tag.getInt("SharedPoints");
+        } else if (tag.contains("PlayerPoints", Tag.TAG_LIST)) {
             ListTag list = tag.getList("PlayerPoints", Tag.TAG_COMPOUND);
+            int sum = 0;
             for (int i = 0; i < list.size(); i++) {
-                CompoundTag pt = list.getCompound(i);
-                this.pointsByPlayer.put(pt.getUUID("Player"), pt.getInt("Points"));
+                sum += list.getCompound(i).getInt("Points");
             }
+            this.sharedPoints = sum;
         }
     }
 }

@@ -583,7 +583,7 @@ public class TravelerScreen extends AbstractContainerScreen<TravelerMenu> {
             graphics.drawString(this.font, "§7· 💰 财富: 贵金属折价", x, y + 71, 0xFFAAAAAA, false);
             graphics.drawString(this.font, "§7· 🍖 食物: 饱食度换算", x, y + 81, 0xFFAAAAAA, false);
             graphics.drawString(this.font, "§7· 🔮 特需: 行商急需品", x, y + 91, 0xFFAAAAAA, false);
-            graphics.drawString(this.font, "§7· 放入点击【交付】赚分", x, y + 101, 0xFFAAAAAA, false);
+            graphics.drawString(this.font, "§7· 交付累积城镇共享积分", x, y + 101, 0xFFAAAAAA, false);
         } else if (page == 1) {
             // 第 2 页：弹性行情与汇率
             graphics.drawString(this.font, "§6【2. 供求弹性行情】", x, y, 0xFFE0D8D0, false);
@@ -600,16 +600,17 @@ public class TravelerScreen extends AbstractContainerScreen<TravelerMenu> {
         } else {
             // 第 3 页：商店兑换与联邦大满贯
             graphics.drawString(this.font, "§6【3. 商店与大满贯】", x, y, 0xFFE0D8D0, false);
-            graphics.drawString(this.font, "§e商店快捷兑换:", x, y + 15, 0xFFFFD75E, false);
-            graphics.drawString(this.font, "§7· 积分兑换珍贵附魔/物资", x, y + 26, 0xFFAAAAAA, false);
-            graphics.drawString(this.font, "§7· [左键] 兑换 1 份", x, y + 36, 0xFFAAAAAA, false);
-            graphics.drawString(this.font, "§7· [Shift+左键] 批量买满", x, y + 46, 0xFFAAAAAA, false);
+            graphics.drawString(this.font, "§e商店快捷兑换:", x, y + 14, 0xFFFFD75E, false);
+            graphics.drawString(this.font, "§7· 共享积分兑换珍贵物资", x, y + 25, 0xFFAAAAAA, false);
+            graphics.drawString(this.font, "§7· 城镇/子城镇成员共享", x, y + 35, 0xFFAAAAAA, false);
+            graphics.drawString(this.font, "§7· [左键] 兑换 1 份", x, y + 45, 0xFFAAAAAA, false);
+            graphics.drawString(this.font, "§7· [Shift+左键] 批量买满", x, y + 55, 0xFFAAAAAA, false);
 
-            graphics.drawString(this.font, "§e联邦声望与大满贯:", x, y + 60, 0xFFFFD75E, false);
-            graphics.drawString(this.font, "§7· 交货 10:1 注入城镇声望", x, y + 71, 0xFFAAAAAA, false);
-            graphics.drawString(this.font, "§6· 三项喂满达成【大满贯】!", x, y + 81, 0xFFFFAA00, false);
-            graphics.drawString(this.font, "§7  全城暴涨+100声望得信物", x, y + 91, 0xFFAAAAAA, false);
-            graphics.drawString(this.font, "§c· ⚠️ 境内遇害暴扣100声望", x, y + 101, 0xFFFF5555, false);
+            graphics.drawString(this.font, "§e联邦声望与大满贯:", x, y + 68, 0xFFFFD75E, false);
+            graphics.drawString(this.font, "§7· 交货 10:1 注入城镇声望", x, y + 78, 0xFFAAAAAA, false);
+            graphics.drawString(this.font, "§6· 三项喂满达成【大满贯】!", x, y + 88, 0xFFFFAA00, false);
+            graphics.drawString(this.font, "§7  全城暴涨+100声望得信物", x, y + 98, 0xFFAAAAAA, false);
+            graphics.drawString(this.font, "§c· ⚠️ 境内遇害暴扣100声望", x, y + 108, 0xFFFF5555, false);
         }
     }
 
@@ -693,12 +694,13 @@ public class TravelerScreen extends AbstractContainerScreen<TravelerMenu> {
 
     private void renderPointsTooltip(GuiGraphics graphics, int mouseX, int mouseY) {
         List<Component> list = new ArrayList<>();
-        list.add(Component.literal("§6【商队可用积分】"));
-        list.add(Component.literal("§f当前持有: §e" + menu.getClientPoints() + " 🪙"));
+        list.add(Component.literal("§6【商队城镇共享积分】"));
+        list.add(Component.literal("§f当前共享余额: §e" + menu.getClientPoints() + " 🪙"));
+        list.add(Component.literal("§7· 本聚落及所属联邦子城镇成员共享使用"));
         if (currentTab == Tab.SUPPLY && previewResult.totalPoints() > 0) {
             list.add(Component.empty());
             list.add(Component.literal("§a【预计本次交付】"));
-            list.add(Component.literal("§f实得积分: §e+" + previewResult.totalPoints() + " 点"));
+            list.add(Component.literal("§f实得共享积分: §e+" + previewResult.totalPoints() + " 点"));
             list.add(Component.literal("§7基础平价值: " + previewResult.basePoints() + " 点"));
             if (previewResult.totalPoints() > previewResult.basePoints()) {
                 list.add(Component.literal("§6行情加成: 享紧缺/紧俏高倍率溢价"));

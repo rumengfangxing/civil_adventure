@@ -37,6 +37,7 @@ public class TownHallRecord {
     private int linkedTcCount = 0;
 
     private final List<String> activeBuffs = new ArrayList<>();
+    private final Set<UUID> memberUuids = new LinkedHashSet<>();
 
     public TownHallRecord(UUID id, String name, UUID ownerUuid, String ownerName,
                           ResourceKey<Level> dimension, BlockPos pos, int level, UUID federationId) {
@@ -44,6 +45,9 @@ public class TownHallRecord {
         this.name = name != null ? name : "未命名城镇";
         this.ownerUuid = ownerUuid;
         this.ownerName = ownerName != null ? ownerName : "未知领主";
+        if (ownerUuid != null) {
+            this.memberUuids.add(ownerUuid);
+        }
         this.dimension = dimension != null ? dimension : Level.OVERWORLD;
         this.pos = pos != null ? pos : BlockPos.ZERO;
         this.level = Math.max(1, level);
@@ -84,6 +88,24 @@ public class TownHallRecord {
     public void setLinkedTcCount(int linkedTcCount) { this.linkedTcCount = linkedTcCount; }
 
     public List<String> getActiveBuffs() { return activeBuffs; }
+
+    public Set<UUID> getMemberUuids() {
+        return Collections.unmodifiableSet(memberUuids);
+    }
+
+    public boolean isMember(UUID uuid) {
+        if (uuid == null) return false;
+        if (ownerUuid != null && ownerUuid.equals(uuid)) return true;
+        return memberUuids.contains(uuid);
+    }
+
+    public void addMember(UUID uuid) {
+        if (uuid != null) memberUuids.add(uuid);
+    }
+
+    public void removeMember(UUID uuid) {
+        if (uuid != null) memberUuids.remove(uuid);
+    }
 
     public void addActiveBuff(String buffOfferId) {
         if (buffOfferId != null && !activeBuffs.contains(buffOfferId)) {
@@ -128,6 +150,15 @@ public class TownHallRecord {
             buffList.add(StringTag.valueOf(b));
         }
         tag.put("ActiveBuffs", buffList);
+
+        ListTag memberList = new ListTag();
+        for (UUID uid : memberUuids) {
+            CompoundTag mTag = new CompoundTag();
+            mTag.putUUID("UUID", uid);
+            memberList.add(mTag);
+        }
+        tag.put("MemberUuids", memberList);
+
         return tag;
     }
 
@@ -157,6 +188,16 @@ public class TownHallRecord {
             ListTag list = tag.getList("ActiveBuffs", Tag.TAG_STRING);
             for (int i = 0; i < list.size(); i++) {
                 rec.addActiveBuff(list.getString(i));
+            }
+        }
+
+        if (tag.contains("MemberUuids", Tag.TAG_LIST)) {
+            ListTag list = tag.getList("MemberUuids", Tag.TAG_COMPOUND);
+            for (int i = 0; i < list.size(); i++) {
+                CompoundTag mTag = list.getCompound(i);
+                if (mTag.hasUUID("UUID")) {
+                    rec.addMember(mTag.getUUID("UUID"));
+                }
             }
         }
         return rec;

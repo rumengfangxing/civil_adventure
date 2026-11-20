@@ -211,7 +211,7 @@ public class CivilAdventureMod {
             (pkt, ctx) -> {
                 ctx.get().enqueueWork(() -> {
                     net.minecraft.server.level.ServerPlayer player = ctx.get().getSender();
-                    if (player != null && player.containerMenu instanceof civil_adventure.menu.TravelerMenu menu) {
+                    if (player != null && player.containerMenu instanceof civil_adventure.menu.TravelerMenu menu && menu.stillValid(player)) {
                         if (pkt.action == civil_adventure.network.TravelerTradePayload.Action.SUBMIT_ITEM) {
                             menu.handleSubmit(player);
                         } else if (pkt.action == civil_adventure.network.TravelerTradePayload.Action.BUY_TRADE) {

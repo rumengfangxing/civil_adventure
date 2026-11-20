@@ -95,7 +95,13 @@ public class TravelerMenu extends AbstractContainerMenu {
 
     @Override
     public boolean stillValid(Player player) {
-        return traveler != null && traveler.isAlive() && player.distanceToSqr(traveler) <= 64.0;
+        if (traveler == null || !traveler.isAlive() || player.distanceToSqr(traveler) > 64.0) {
+            return false;
+        }
+        if (!player.level().isClientSide()) {
+            return TravelerEntity.canPlayerInteractWithTraveler(traveler, player);
+        }
+        return true;
     }
 
     @Override
@@ -192,7 +198,7 @@ public class TravelerMenu extends AbstractContainerMenu {
 
         for (ServerPlayer p : server.getPlayerList().getPlayers()) {
             if (p.containerMenu instanceof TravelerMenu menu && menu.getTraveler() == this.traveler) {
-                int pts = traveler.getPlayerPoints(p.getUUID());
+                int pts = traveler.getSharedPoints();
                 TravelerSyncPayload payload = new TravelerSyncPayload(
                         traveler.getId(), pts, syncedTrades, traveler.isCompletedTriple()
                 );
@@ -352,9 +358,9 @@ public class TravelerMenu extends AbstractContainerMenu {
         traveler.addCurrentWealth(result.deltaWealth());
         traveler.addCurrentFood(result.deltaFood());
         traveler.addCurrentSpecial(result.deltaSpecial());
-        traveler.addPlayerPoints(player.getUUID(), result.totalPoints());
+        traveler.addSharedPoints(result.totalPoints());
 
-        player.sendSystemMessage(Component.literal("§a[旅客] 批量收购完成！成功收购 " + result.totalConsumed() + " 件货品，获得 §e+" + result.totalPoints() + " 积分§a！"));
+        player.sendSystemMessage(Component.literal("§a[旅客] 批量收购完成！成功收购 " + result.totalConsumed() + " 件货品，为城镇累积 §e+" + result.totalPoints() + " 共享积分§a！"));
 
         // 声音反馈
         player.serverLevel().playSound(null, traveler.blockPosition(), SoundEvents.EXPERIENCE_ORB_PICKUP, SoundSource.PLAYERS, 1.0F, 1.2F);
@@ -418,9 +424,9 @@ public class TravelerMenu extends AbstractContainerMenu {
             return;
         }
 
-        int playerPoints = traveler.getPlayerPoints(player.getUUID());
-        if (playerPoints < trade.cost()) {
-            player.sendSystemMessage(Component.literal("§c[旅客] 积分不足！需要 " + trade.cost() + " 点积分。"));
+        int sharedPoints = traveler.getSharedPoints();
+        if (sharedPoints < trade.cost()) {
+            player.sendSystemMessage(Component.literal("§c[旅客] 城镇共享积分不足！需要 " + trade.cost() + " 点积分（当前共有 " + sharedPoints + " 点）。"));
             return;
         }
 
@@ -431,12 +437,12 @@ public class TravelerMenu extends AbstractContainerMenu {
             return;
         }
 
-        int maxAffordable = playerPoints / trade.cost();
+        int maxAffordable = sharedPoints / trade.cost();
         int toBuy = buyAll ? Math.min(trade.stock(), Math.min(maxAffordable, invCapacity)) : 1;
         if (toBuy <= 0) return;
 
         int totalCost = trade.cost() * toBuy;
-        boolean ok = traveler.spendPlayerPoints(player.getUUID(), totalCost);
+        boolean ok = traveler.spendSharedPoints(totalCost);
         if (!ok) return;
 
         // 扣除库存

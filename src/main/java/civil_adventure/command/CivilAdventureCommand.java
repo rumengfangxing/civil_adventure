@@ -91,6 +91,16 @@ public class CivilAdventureCommand {
                             .executes(ctx -> deleteTown(ctx.getSource(), StringArgumentType.getString(ctx, "name")))))
                     .then(Commands.literal("list")
                         .executes(ctx -> listTowns(ctx.getSource())))
+                    .then(Commands.literal("member")
+                        .then(Commands.literal("add")
+                            .then(Commands.argument("player", net.minecraft.commands.arguments.EntityArgument.player())
+                                .executes(ctx -> addTownMember(ctx.getSource(), net.minecraft.commands.arguments.EntityArgument.getPlayer(ctx, "player")))))
+                        .then(Commands.literal("remove")
+                            .then(Commands.argument("player", net.minecraft.commands.arguments.EntityArgument.player())
+                                .executes(ctx -> removeTownMember(ctx.getSource(), net.minecraft.commands.arguments.EntityArgument.getPlayer(ctx, "player")))))
+                        .then(Commands.literal("list")
+                            .executes(ctx -> listTownMembers(ctx.getSource())))
+                    )
                 )
                 // ── 深度调试指令集 ──
                 .then(Commands.literal("debug")
@@ -632,6 +642,64 @@ public class CivilAdventureCommand {
             new AdventureNotificationPayload(title, subtitle, colorRgb, 95)
         );
         source.sendSuccess(() -> Component.literal("§a[调试] 已向客户端推送顶部 HUD 横幅通知。"), false);
+        return 1;
+    }
+
+    private static int addTownMember(CommandSourceStack source, ServerPlayer targetPlayer) {
+        ServerLevel level = source.getLevel();
+        BlockPos pos = BlockPos.containing(source.getPosition());
+        TownHallRecord town = findNearestTown(level, pos);
+        if (town == null) {
+            source.sendFailure(Component.literal("§c周边 64 格内未找到市政方碑！"));
+            return 0;
+        }
+
+        town.addMember(targetPlayer.getUUID());
+        FederationStorage.get(level).setDirty();
+        source.sendSuccess(() -> Component.literal(String.format("§a[城镇] 成功将玩家 【%s】 登记为城镇 【%s】 的正式成员！",
+                targetPlayer.getName().getString(), town.getName())), true);
+        targetPlayer.sendSystemMessage(Component.literal(String.format("§a[城镇] 您已被接纳为城镇 【%s】 的正式成员，现可共享城镇商队贸易！", town.getName())));
+        return 1;
+    }
+
+    private static int removeTownMember(CommandSourceStack source, ServerPlayer targetPlayer) {
+        ServerLevel level = source.getLevel();
+        BlockPos pos = BlockPos.containing(source.getPosition());
+        TownHallRecord town = findNearestTown(level, pos);
+        if (town == null) {
+            source.sendFailure(Component.literal("§c周边 64 格内未找到市政方碑！"));
+            return 0;
+        }
+
+        if (town.getOwnerUuid() != null && town.getOwnerUuid().equals(targetPlayer.getUUID())) {
+            source.sendFailure(Component.literal("§c无法移除城镇所有者/镇长！"));
+            return 0;
+        }
+
+        town.removeMember(targetPlayer.getUUID());
+        FederationStorage.get(level).setDirty();
+        source.sendSuccess(() -> Component.literal(String.format("§e[城镇] 已将玩家 【%s】 从城镇 【%s】 成员名单中注销。",
+                targetPlayer.getName().getString(), town.getName())), true);
+        return 1;
+    }
+
+    private static int listTownMembers(CommandSourceStack source) {
+        ServerLevel level = source.getLevel();
+        BlockPos pos = BlockPos.containing(source.getPosition());
+        TownHallRecord town = findNearestTown(level, pos);
+        if (town == null) {
+            source.sendFailure(Component.literal("§c周边 64 格内未找到市政方碑！"));
+            return 0;
+        }
+
+        source.sendSuccess(() -> Component.literal("§6=== 城镇 【" + town.getName() + "】 成员列表 ==="), false);
+        source.sendSuccess(() -> Component.literal("§e镇长领主: §b" + town.getOwnerName() + " §7(" + town.getOwnerUuid() + ")"), false);
+        source.sendSuccess(() -> Component.literal("§f登记成员 (" + town.getMemberUuids().size() + " 人):"), false);
+        for (UUID u : town.getMemberUuids()) {
+            ServerPlayer p = level.getServer().getPlayerList().getPlayer(u);
+            String name = (p != null) ? p.getName().getString() : u.toString();
+            source.sendSuccess(() -> Component.literal("  §7· §f" + name), false);
+        }
         return 1;
     }
 
