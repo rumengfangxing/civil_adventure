@@ -139,7 +139,6 @@ public class TravelerEntity extends PathfinderMob implements MenuProvider, GeoEn
             }
         });
         this.goalSelector.addGoal(5, new LookAtPlayerGoal(this, Player.class, 6.0F));
-        this.goalSelector.addGoal(6, new RandomLookAroundGoal(this));
     }
 
     @Override

@@ -6,6 +6,8 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import software.bernie.geckolib.constant.DataTickets;
 import software.bernie.geckolib.core.animatable.model.CoreGeoBone;
+import software.bernie.geckolib.core.animation.AnimatableManager;
+import software.bernie.geckolib.core.animation.AnimationController;
 import software.bernie.geckolib.core.animation.AnimationState;
 import software.bernie.geckolib.model.GeoModel;
 import software.bernie.geckolib.model.data.EntityModelData;
@@ -42,12 +44,27 @@ public class TravelerGeoModel extends GeoModel<TravelerEntity> {
     public void setCustomAnimations(TravelerEntity animatable, long instanceId, AnimationState<TravelerEntity> animationState) {
         super.setCustomAnimations(animatable, instanceId, animationState);
 
-        // 1. 头部视角追踪（叠加而非覆盖动画关键帧中的点头/摇头动作）
+        // 1. 头部视角追踪：仅在未播放交互/待机头部动作时直接赋值（绝不累加 prevFrame 避免鬼畜旋转）
         CoreGeoBone head = getAnimationProcessor().getBone("head");
         EntityModelData entityData = animationState.getData(DataTickets.ENTITY_MODEL_DATA);
         if (head != null && entityData != null) {
-            head.setRotX(head.getRotX() + entityData.headPitch() * Mth.DEG_TO_RAD);
-            head.setRotY(head.getRotY() + entityData.netHeadYaw() * Mth.DEG_TO_RAD);
+            boolean animControllingHead = false;
+            AnimatableManager<?> mgr = animatable.getAnimatableInstanceCache().getManagerForId(animatable.getId());
+            if (mgr != null) {
+                AnimationController<?> actionCtrl = mgr.getAnimationControllers().get("action_controller");
+                AnimationController<?> fidgetCtrl = mgr.getAnimationControllers().get("idle_fidget_controller");
+                if ((actionCtrl != null && actionCtrl.getAnimationState() != AnimationController.State.STOPPED)
+                        || (fidgetCtrl != null && fidgetCtrl.getCurrentRawAnimation() != null
+                            && fidgetCtrl.getAnimationState() != AnimationController.State.STOPPED)) {
+                    animControllingHead = true;
+                }
+            }
+            if (!animControllingHead) {
+                float pitch = Mth.clamp(entityData.headPitch(), -40.0F, 40.0F);
+                float yaw = Mth.clamp(entityData.netHeadYaw(), -60.0F, 60.0F);
+                head.setRotX(pitch * Mth.DEG_TO_RAD);
+                head.setRotY(yaw * Mth.DEG_TO_RAD);
+            }
         }
 
         // 2. 8 职业专属头饰与背部挂件显隐
