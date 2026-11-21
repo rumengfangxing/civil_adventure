@@ -42,12 +42,12 @@ public class TravelerGeoModel extends GeoModel<TravelerEntity> {
     public void setCustomAnimations(TravelerEntity animatable, long instanceId, AnimationState<TravelerEntity> animationState) {
         super.setCustomAnimations(animatable, instanceId, animationState);
 
-        // 1. 头部视角追踪
+        // 1. 头部视角追踪（叠加而非覆盖动画关键帧中的点头/摇头动作）
         CoreGeoBone head = getAnimationProcessor().getBone("head");
         EntityModelData entityData = animationState.getData(DataTickets.ENTITY_MODEL_DATA);
         if (head != null && entityData != null) {
-            head.setRotX(entityData.headPitch() * Mth.DEG_TO_RAD);
-            head.setRotY(entityData.netHeadYaw() * Mth.DEG_TO_RAD);
+            head.setRotX(head.getRotX() + entityData.headPitch() * Mth.DEG_TO_RAD);
+            head.setRotY(head.getRotY() + entityData.netHeadYaw() * Mth.DEG_TO_RAD);
         }
 
         // 2. 8 职业专属头饰与背部挂件显隐

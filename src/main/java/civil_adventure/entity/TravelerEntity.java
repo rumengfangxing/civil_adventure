@@ -480,7 +480,10 @@ public class TravelerEntity extends PathfinderMob implements MenuProvider, GeoEn
                     this.getNavigation().stop();
                     this.getLookControl().setLookAt(focusTarget, 30.0F, 30.0F);
                 }
-                this.entityData.set(IS_TRADING, !this.tradingPlayerIds.isEmpty());
+            }
+            boolean nowTrading = !this.tradingPlayerIds.isEmpty();
+            if (this.entityData.get(IS_TRADING) != nowTrading) {
+                this.entityData.set(IS_TRADING, nowTrading);
             }
 
             int rem = this.entityData.get(REMAINING_TICKS);
@@ -623,14 +626,18 @@ public class TravelerEntity extends PathfinderMob implements MenuProvider, GeoEn
 
     @Override
     public void registerControllers(AnimatableManager.ControllerRegistrar controllers) {
-        controllers.add(new AnimationController<>(this, "main_controller", 4, state -> {
-            if (this.hurtTime > 0 || this.getLastHurtByMob() != null || this.getDeltaMovement().horizontalDistanceSqr() > 0.025) {
+        controllers.add(new AnimationController<>(this, "main_controller", 3, state -> {
+            if (this.hurtTime > 0 || this.getLastHurtByMob() != null) {
                 return state.setAndContinue(ANIM_PANIC);
             }
             if (this.isTrading()) {
                 return state.setAndContinue(ANIM_TRADING);
             }
-            if (state.isMoving()) {
+            // 原版漫步速度(0.5D)下 walkAnimation.speed() 常低于 GeckoLib 默认 0.15F 阈值，导致滑步
+            boolean isWalking = state.isMoving()
+                    || this.walkAnimation.speed() > 0.015F
+                    || this.getDeltaMovement().horizontalDistanceSqr() > 0.0002;
+            if (isWalking) {
                 return state.setAndContinue(ANIM_WALK);
             }
             return state.setAndContinue(ANIM_IDLE);
