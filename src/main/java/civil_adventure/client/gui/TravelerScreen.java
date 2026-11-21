@@ -232,14 +232,7 @@ public class TravelerScreen extends AbstractContainerScreen<TravelerMenu> {
         }
         graphics.blit(TEX_DESK, left - 16, top + 20, guideU, guideV, 16, 18);
 
-        // 4. 公共顶栏中部：沙漏图标 + 剩余逗留倒计时
-        if (traveler != null) {
-            int mins = Math.max(1, (traveler.getRemainingTicks() + 1199) / 1200);
-            graphics.blit(TEX_DESK, left + 100, top + 24, 230, 74, 8, 8);
-            graphics.drawString(this.font, mins + "m", left + 110, top + 25, mins < 3 ? 0xFFFFAA44 : 0xFFC9B8A3, false);
-        }
-
-        // 5. 当前页签专属内容区
+        // 4. 当前页签专属内容区
         if (currentTab == Tab.SUPPLY) {
             renderSupplyContentBg(graphics, mouseX, mouseY);
         } else {
@@ -316,7 +309,6 @@ public class TravelerScreen extends AbstractContainerScreen<TravelerMenu> {
                 }
             } else if (previewResult.slotRejected()[i]) {
                 graphics.blit(TEX_DESK, slotX, slotY, 220, 54, 18, 18);
-                graphics.drawString(this.font, "×", slotX + 12, slotY + 1, 0xFFFF3333, false);
             } else if (previewResult.slotDepreciated()[i]) {
                 graphics.blit(TEX_DESK, slotX, slotY, 238, 36, 18, 18);
             } else if (previewResult.slotValid()[i]) {
@@ -434,14 +426,33 @@ public class TravelerScreen extends AbstractContainerScreen<TravelerMenu> {
     protected void renderLabels(GuiGraphics graphics, int mouseX, int mouseY) {
         if (traveler == null) return;
 
-        // 公共顶栏：左侧 NPC 名称（不加任何大满贯徽章）
-        graphics.drawString(this.font, traveler.getDisplayName().getString(), 8, 25, 0xFFE0D8D0, false);
+        // 公共顶栏：右侧动态积分预览优先排版并回传金币左边界，防止与倒计时重叠
+        int coinLeftX = renderDynamicPointsPreview(graphics);
 
-        // 右侧可用积分动态预览区（像素金币图标 + 无划线清爽数字）
-        renderDynamicPointsPreview(graphics);
+        String displayName = traveler.getDisplayName().getString();
+        graphics.drawString(this.font, displayName, 8, 25, 0xFFE0D8D0, false);
+
+        int mins = Math.max(1, (traveler.getRemainingTicks() + 1199) / 1200);
+        String timeStr = mins + "m";
+        int timerX = 8 + this.font.width(displayName) + 6;
+        int timerWidth = 10 + this.font.width(timeStr);
+        if (timerX + timerWidth + 4 < coinLeftX) {
+            graphics.blit(TEX_DESK, timerX, 24, 230, 74, 8, 8);
+            graphics.drawString(this.font, timeStr, timerX + 10, 25, mins < 3 ? 0xFFFFAA44 : 0xFFC9B8A3, false);
+        }
 
         if (currentTab == Tab.SUPPLY) {
             renderSupplyLabels(graphics);
+
+            // 前景层绘制拒收红叉（Z=200 置顶，确保方块类物品图标不遮挡）
+            graphics.pose().pushPose();
+            graphics.pose().translate(0.0F, 0.0F, 200.0F);
+            for (int i = 0; i < 5; i++) {
+                if (!menu.getInputContainer().getItem(i).isEmpty() && previewResult.slotRejected()[i]) {
+                    graphics.drawString(this.font, "×", 93 + i * 20 + 12, 115 + 1, 0xFFFF3333, true);
+                }
+            }
+            graphics.pose().popPose();
         }
 
         if (toastTicks > 0 && toastMsg != null) {
@@ -452,7 +463,7 @@ public class TravelerScreen extends AbstractContainerScreen<TravelerMenu> {
         }
     }
 
-    private void renderDynamicPointsPreview(GuiGraphics graphics) {
+    private int renderDynamicPointsPreview(GuiGraphics graphics) {
         int curPts = menu.getClientPoints();
         String textToDraw;
         int color = 0xFFFFD75E;
@@ -464,9 +475,9 @@ public class TravelerScreen extends AbstractContainerScreen<TravelerMenu> {
             if (add == base) {
                 textToDraw = curPts + "  §a+" + add;
             } else if (add > base) {
-                textToDraw = curPts + "  §a+" + add + " §6(溢价)";
+                textToDraw = curPts + "  §a+" + add + " §6↑";
             } else {
-                textToDraw = curPts + "  §6+" + add + " §7(贬值)";
+                textToDraw = curPts + "  §6+" + add + " §7↓";
             }
         } else if (currentTab == Tab.SHOP && hoveredTradeIndex >= 0) {
             TravelerSyncPayload.SyncedTrade tr = null;
@@ -492,8 +503,10 @@ public class TravelerScreen extends AbstractContainerScreen<TravelerMenu> {
 
         int tw = this.font.width(textToDraw);
         int textX = 212 - tw;
-        graphics.blit(TEX_DESK, textX - 10, 24, 220, 74, 8, 8);
+        int coinLeftX = textX - 10;
+        graphics.blit(TEX_DESK, coinLeftX, 24, 220, 74, 8, 8);
         graphics.drawString(this.font, textToDraw, textX, 25, color, false);
+        return coinLeftX;
     }
 
     private void renderSupplyLabels(GuiGraphics graphics) {

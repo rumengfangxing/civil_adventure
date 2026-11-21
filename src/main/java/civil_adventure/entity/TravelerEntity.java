@@ -503,7 +503,7 @@ public class TravelerEntity extends PathfinderMob implements MenuProvider, GeoEn
                 this.greetCooldown--;
             }
 
-            boolean isPanicking = this.hurtTime > 0 || this.getLastHurtByMob() != null;
+            boolean isPanicking = this.isPanickingNow();
             boolean isStationary = !nowTrading && !isPanicking && this.getDeltaMovement().horizontalDistanceSqr() < 0.002;
 
             if (this.ledgerIdleTicks > 0) {
@@ -710,10 +710,17 @@ public class TravelerEntity extends PathfinderMob implements MenuProvider, GeoEn
     private static final RawAnimation ANIM_IDLE_TIP_HAT = RawAnimation.begin().thenPlay("idle_tip_hat");
     private static final RawAnimation ANIM_GREET_WAVE = RawAnimation.begin().thenPlay("greet_wave");
 
+    private boolean isPanickingNow() {
+        return this.hurtTime > 0
+                || (this.getLastHurtByMob() != null
+                    && (this.tickCount - this.getLastHurtByMobTimestamp()) < 100);
+    }
+
     @Override
     public void registerControllers(AnimatableManager.ControllerRegistrar controllers) {
+        // 1. 基础循环控制器（最低优先级）
         controllers.add(new AnimationController<>(this, "main_controller", 3, state -> {
-            if (this.hurtTime > 0 || this.getLastHurtByMob() != null) {
+            if (this.isPanickingNow()) {
                 return state.setAndContinue(ANIM_PANIC);
             }
             if (this.isTrading()) {
@@ -729,16 +736,13 @@ public class TravelerEntity extends PathfinderMob implements MenuProvider, GeoEn
             return state.setAndContinue(ANIM_IDLE);
         }));
 
-        controllers.add(new AnimationController<>(this, "action_controller", 0, state -> PlayState.STOP)
-                .triggerableAnim("trade_success", ANIM_TRADE_SUCCESS)
-                .triggerableAnim("grand_slam", ANIM_GRAND_SLAM)
-                .triggerableAnim("reject", ANIM_REJECT));
-
+        // 2. 活人感待机小动作 & 招手控制器（中优先级，移动/交易/受惊时强制重置并打断）
         controllers.add(new AnimationController<>(this, "idle_fidget_controller", 5, state -> {
             boolean isWalking = state.isMoving()
                     || this.walkAnimation.speed() > 0.015F
                     || this.getDeltaMovement().horizontalDistanceSqr() > 0.0002;
-            if (isWalking || this.isTrading() || this.hurtTime > 0 || this.getLastHurtByMob() != null) {
+            if (isWalking || this.isTrading() || this.isPanickingNow()) {
+                state.getController().forceAnimationReset();
                 return PlayState.STOP;
             }
             return PlayState.CONTINUE;
@@ -749,6 +753,12 @@ public class TravelerEntity extends PathfinderMob implements MenuProvider, GeoEn
                 .triggerableAnim("idle_stretch", ANIM_IDLE_STRETCH)
                 .triggerableAnim("idle_tip_hat", ANIM_IDLE_TIP_HAT)
                 .triggerableAnim("greet_wave", ANIM_GREET_WAVE));
+
+        // 3. 核心交互动作控制器（最高优先级，确保不被待机小动作覆盖）
+        controllers.add(new AnimationController<>(this, "action_controller", 0, state -> PlayState.STOP)
+                .triggerableAnim("trade_success", ANIM_TRADE_SUCCESS)
+                .triggerableAnim("grand_slam", ANIM_GRAND_SLAM)
+                .triggerableAnim("reject", ANIM_REJECT));
     }
 
     @Override
