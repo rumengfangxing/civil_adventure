@@ -10,11 +10,16 @@ import java.util.*;
 
 /**
  * 旅客职业预设与兑换货品池：
- * 包含学者、行商、名厨与军械商，提供专属特需物品与兑换货单。
+ * 包含 8 种通用生存职业，提供专属特需物品、兑换货单与旧存档 ID 自动归一化映射。
  */
 public class TravelerProfession {
 
     public record TradeOffer(ItemStack result, int costPoints, int initialStock) {}
+
+    public static final List<String> ALL_IDS = List.of(
+            "merchant", "scholar", "chef", "armorer",
+            "explorer", "alchemist", "artisan", "collector"
+    );
 
     public final String id;
     public final String title;
@@ -35,30 +40,10 @@ public class TravelerProfession {
     public static synchronized void init() {
         if (!REGISTRY.isEmpty()) return;
 
-        // 1. 皇家学者 / 宫廷博学士
-        ItemStack bookMending = new ItemStack(Items.ENCHANTED_BOOK);
-        net.minecraft.world.item.EnchantedBookItem.addEnchantment(bookMending, new EnchantmentInstance(Enchantments.MENDING, 1));
-
-        ItemStack bookEfficiency = new ItemStack(Items.ENCHANTED_BOOK);
-        net.minecraft.world.item.EnchantedBookItem.addEnchantment(bookEfficiency, new EnchantmentInstance(Enchantments.BLOCK_EFFICIENCY, 5));
-
-        REGISTRY.put("scholar", new TravelerProfession(
-                "scholar",
-                "§9帝国博学士",
-                List.of("艾里克", "索菲亚", "卡尔森", "埃琳娜"),
-                new ItemStack(Items.BOOK),
-                List.of(
-                        new TradeOffer(bookMending, 180, 1),
-                        new TradeOffer(bookEfficiency, 120, 1),
-                        new TradeOffer(new ItemStack(Items.EXPERIENCE_BOTTLE, 16), 50, 4),
-                        new TradeOffer(new ItemStack(Items.GOLDEN_APPLE, 2), 70, 2)
-                )
-        ));
-
-        // 2. 远疆骆驼商队 / 行商
-        REGISTRY.put("trader", new TravelerProfession(
-                "trader",
-                "§6远疆商队行商",
+        // 1. 行商 (原 trader)
+        REGISTRY.put("merchant", new TravelerProfession(
+                "merchant",
+                "§6行商",
                 List.of("哈桑", "扎伊德", "法蒂玛", "阿米尔"),
                 new ItemStack(Items.COMPASS),
                 List.of(
@@ -69,10 +54,30 @@ public class TravelerProfession {
                 )
         ));
 
-        // 3. 云游名厨 / 老饕
-        REGISTRY.put("gourmet", new TravelerProfession(
-                "gourmet",
-                "§e云游美食名宿",
+        // 2. 学者
+        ItemStack bookMending = new ItemStack(Items.ENCHANTED_BOOK);
+        net.minecraft.world.item.EnchantedBookItem.addEnchantment(bookMending, new EnchantmentInstance(Enchantments.MENDING, 1));
+
+        ItemStack bookEfficiency = new ItemStack(Items.ENCHANTED_BOOK);
+        net.minecraft.world.item.EnchantedBookItem.addEnchantment(bookEfficiency, new EnchantmentInstance(Enchantments.BLOCK_EFFICIENCY, 5));
+
+        REGISTRY.put("scholar", new TravelerProfession(
+                "scholar",
+                "§9学者",
+                List.of("艾里克", "索菲亚", "卡尔森", "埃琳娜"),
+                new ItemStack(Items.BOOK),
+                List.of(
+                        new TradeOffer(bookMending, 180, 1),
+                        new TradeOffer(bookEfficiency, 120, 1),
+                        new TradeOffer(new ItemStack(Items.EXPERIENCE_BOTTLE, 16), 50, 4),
+                        new TradeOffer(new ItemStack(Items.GOLDEN_APPLE, 2), 70, 2)
+                )
+        ));
+
+        // 3. 厨师 (原 gourmet)
+        REGISTRY.put("chef", new TravelerProfession(
+                "chef",
+                "§e厨师",
                 List.of("奥古斯特", "皮埃尔", "玛德琳", "路易"),
                 new ItemStack(Items.HONEY_BOTTLE),
                 List.of(
@@ -83,10 +88,10 @@ public class TravelerProfession {
                 )
         ));
 
-        // 4. 黑铁军火商
-        REGISTRY.put("arms_merchant", new TravelerProfession(
-                "arms_merchant",
-                "§c黑铁军械行商",
+        // 4. 军械商 (原 arms_merchant)
+        REGISTRY.put("armorer", new TravelerProfession(
+                "armorer",
+                "§c军械商",
                 List.of("沃尔特", "格罗姆", "鲍里斯", "雷恩"),
                 new ItemStack(Items.IRON_PICKAXE),
                 List.of(
@@ -96,6 +101,75 @@ public class TravelerProfession {
                         new TradeOffer(new ItemStack(Items.TNT, 8), 60, 2)
                 )
         ));
+
+        // 5. 探险家
+        REGISTRY.put("explorer", new TravelerProfession(
+                "explorer",
+                "§2探险家",
+                List.of("莱奥", "薇拉", "诺亚", "伊芙"),
+                new ItemStack(Items.SPYGLASS),
+                List.of(
+                        new TradeOffer(new ItemStack(Items.SHULKER_SHELL, 2), 200, 1),
+                        new TradeOffer(new ItemStack(Items.TOTEM_OF_UNDYING), 240, 1),
+                        new TradeOffer(new ItemStack(Items.AMETHYST_BLOCK, 8), 45, 3),
+                        new TradeOffer(new ItemStack(Items.FIREWORK_ROCKET, 32), 35, 3)
+                )
+        ));
+
+        // 6. 炼金师
+        REGISTRY.put("alchemist", new TravelerProfession(
+                "alchemist",
+                "§d炼金师",
+                List.of("赛拉斯", "莉莉丝", "莫林", "艾达"),
+                new ItemStack(Items.BLAZE_POWDER),
+                List.of(
+                        new TradeOffer(new ItemStack(Items.DRAGON_BREATH, 2), 160, 2),
+                        new TradeOffer(new ItemStack(Items.GHAST_TEAR, 4), 90, 2),
+                        new TradeOffer(new ItemStack(Items.BLAZE_ROD, 8), 65, 3),
+                        new TradeOffer(new ItemStack(Items.NETHER_WART, 16), 40, 3)
+                )
+        ));
+
+        // 7. 工匠
+        REGISTRY.put("artisan", new TravelerProfession(
+                "artisan",
+                "§6工匠",
+                List.of("托马斯", "布鲁诺", "海伦", "奥托"),
+                new ItemStack(Items.COPPER_INGOT),
+                List.of(
+                        new TradeOffer(new ItemStack(Items.SLIME_BLOCK, 4), 80, 2),
+                        new TradeOffer(new ItemStack(Items.OBSERVER, 4), 70, 2),
+                        new TradeOffer(new ItemStack(Items.REDSTONE_BLOCK, 6), 55, 3),
+                        new TradeOffer(new ItemStack(Items.QUARTZ_BLOCK, 16), 45, 3)
+                )
+        ));
+
+        // 8. 收藏家
+        REGISTRY.put("collector", new TravelerProfession(
+                "collector",
+                "§b收藏家",
+                List.of("维克托", "克莱尔", "朱利安", "塞琳娜"),
+                new ItemStack(Items.AMETHYST_SHARD),
+                List.of(
+                        new TradeOffer(new ItemStack(Items.HEART_OF_THE_SEA), 220, 1),
+                        new TradeOffer(new ItemStack(Items.CONDUIT), 180, 1),
+                        new TradeOffer(new ItemStack(Items.MUSIC_DISC_PIGSTEP), 90, 1),
+                        new TradeOffer(new ItemStack(Items.SEA_LANTERN, 8), 50, 3)
+                )
+        ));
+    }
+
+    /**
+     * 旧存档职业 ID 自动迁移与归一化
+     */
+    public static String normalizeId(String rawId) {
+        if (rawId == null || rawId.isBlank()) return "merchant";
+        return switch (rawId) {
+            case "trader" -> "merchant";
+            case "gourmet" -> "chef";
+            case "arms_merchant", "arms" -> "armorer";
+            default -> REGISTRY.containsKey(rawId) || ALL_IDS.contains(rawId) ? rawId : "merchant";
+        };
     }
 
     public static TravelerProfession getRandom(RandomSource random) {
@@ -106,6 +180,7 @@ public class TravelerProfession {
 
     public static TravelerProfession get(String id) {
         init();
-        return REGISTRY.getOrDefault(id, REGISTRY.get("trader"));
+        String norm = normalizeId(id);
+        return REGISTRY.getOrDefault(norm, REGISTRY.get("merchant"));
     }
 }

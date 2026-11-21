@@ -1,25 +1,19 @@
 package civil_adventure.client.renderer;
 
 import civil_adventure.entity.TravelerEntity;
-import net.minecraft.client.model.PlayerModel;
-import net.minecraft.client.model.geom.ModelLayers;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
-import net.minecraft.client.renderer.entity.HumanoidMobRenderer;
-import net.minecraft.client.resources.DefaultPlayerSkin;
-import net.minecraft.resources.ResourceLocation;
+import software.bernie.geckolib.renderer.GeoEntityRenderer;
+import software.bernie.geckolib.renderer.layer.AutoGlowingGeoLayer;
 
 /**
- * 远方旅客渲染器：
- * 采用标准 PlayerModel 人形骨骼模型与原生高保真随机皮肤池。
+ * 远方旅客 GeckoLib 4 渲染器：
+ * 自动加载 8 职业专属贴图与 *_glowmask.png 自发光图层（灯笼/药水瓶等）。
  */
-public class TravelerRenderer extends HumanoidMobRenderer<TravelerEntity, PlayerModel<TravelerEntity>> {
+public class TravelerRenderer extends GeoEntityRenderer<TravelerEntity> {
 
     public TravelerRenderer(EntityRendererProvider.Context context) {
-        super(context, new PlayerModel<>(context.bakeLayer(ModelLayers.PLAYER), false), 0.5F);
-    }
-
-    @Override
-    public ResourceLocation getTextureLocation(TravelerEntity entity) {
-        return DefaultPlayerSkin.getDefaultSkin(entity.getUUID());
+        super(context, new TravelerGeoModel());
+        this.shadowRadius = 0.5F;
+        this.addRenderLayer(new AutoGlowingGeoLayer<>(this));
     }
 }

@@ -59,7 +59,7 @@ public class ClientPayloadHandler {
             if (mc.player != null && mc.player.containerMenu instanceof civil_adventure.menu.TravelerMenu menu) {
                 menu.updateClientState(payload);
                 if (mc.screen instanceof civil_adventure.client.gui.TravelerScreen screen) {
-                    screen.rebuildWidgets();
+                    screen.onSyncUpdated();
                 }
             }
         });

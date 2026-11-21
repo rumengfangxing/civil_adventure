@@ -405,6 +405,9 @@ public class TravelerMenu extends AbstractContainerMenu {
                     Component.literal("§6【★ 盛大贸易大满贯 ★】玩家 " + player.getName().getString() + " 满足了旅客 【" + tName + "】 的全部供需偏好！城镇声望暴涨 +100，并获得欢呼信物！"),
                     false
             );
+            traveler.triggerAnim("action_controller", "grand_slam");
+        } else {
+            traveler.triggerAnim("action_controller", "trade_success");
         }
 
         broadcastSyncToViewers();
@@ -466,6 +469,7 @@ public class TravelerMenu extends AbstractContainerMenu {
 
         player.serverLevel().playSound(null, traveler.blockPosition(), SoundEvents.VILLAGER_YES, SoundSource.PLAYERS, 1.0F, 1.0F);
         player.sendSystemMessage(Component.literal("§a[旅客] 交易愉快！成功兑换 ").append(itemName).append(toBuy > 1 ? " §e×" + toBuy + "§a！" : "§a！"));
+        traveler.triggerAnim("action_controller", "trade_success");
 
         broadcastSyncToViewers();
     }

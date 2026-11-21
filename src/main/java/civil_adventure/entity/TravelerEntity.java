@@ -36,16 +36,23 @@ import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraftforge.network.NetworkHooks;
+import software.bernie.geckolib.animatable.GeoEntity;
+import software.bernie.geckolib.core.animatable.instance.AnimatableInstanceCache;
+import software.bernie.geckolib.core.animation.AnimatableManager;
+import software.bernie.geckolib.core.animation.AnimationController;
+import software.bernie.geckolib.core.animation.RawAnimation;
+import software.bernie.geckolib.core.object.PlayState;
+import software.bernie.geckolib.util.GeckoLibUtil;
 
 import java.util.*;
 
 /**
  * 远方旅客实体：
- * 漫步于市镇周边的特殊人形行商，拥有三大弹性需求条（财富、食物、特需）与浮动汇率，
+ * 漫步于市镇周边的特殊人形行商（8 职业 + GeckoLib 4 骨骼动画），拥有三大弹性需求条（财富、食物、特需）与浮动汇率，
  * 在其逗留期间满足其需求将为联邦注入声望，全部喂满达成【大满贯】仪式！
  * 安保高压线：在境内遇害死亡将重扣城镇声望。
  */
-public class TravelerEntity extends PathfinderMob implements MenuProvider {
+public class TravelerEntity extends PathfinderMob implements MenuProvider, GeoEntity {
 
     private static final EntityDataAccessor<Integer> WEALTH_QUOTA = SynchedEntityData.defineId(TravelerEntity.class, EntityDataSerializers.INT);
     private static final EntityDataAccessor<Integer> CURRENT_WEALTH = SynchedEntityData.defineId(TravelerEntity.class, EntityDataSerializers.INT);
@@ -57,6 +64,10 @@ public class TravelerEntity extends PathfinderMob implements MenuProvider {
     private static final EntityDataAccessor<String> TITLE = SynchedEntityData.defineId(TravelerEntity.class, EntityDataSerializers.STRING);
     private static final EntityDataAccessor<ItemStack> SPECIAL_ITEM = SynchedEntityData.defineId(TravelerEntity.class, EntityDataSerializers.ITEM_STACK);
     private static final EntityDataAccessor<Boolean> COMPLETED_TRIPLE = SynchedEntityData.defineId(TravelerEntity.class, EntityDataSerializers.BOOLEAN);
+    private static final EntityDataAccessor<String> PROFESSION_ID = SynchedEntityData.defineId(TravelerEntity.class, EntityDataSerializers.STRING);
+    private static final EntityDataAccessor<Boolean> IS_TRADING = SynchedEntityData.defineId(TravelerEntity.class, EntityDataSerializers.BOOLEAN);
+
+    private final AnimatableInstanceCache geoCache = GeckoLibUtil.createInstanceCache(this);
 
     public record ActiveTrade(ItemStack result, int cost, int stock) {
         public CompoundTag save() {
@@ -76,7 +87,7 @@ public class TravelerEntity extends PathfinderMob implements MenuProvider {
     }
 
     private UUID townId;
-    private String professionId = "trader";
+    private String professionId = "merchant";
     private final List<ActiveTrade> activeTrades = new ArrayList<>();
     private int sharedPoints = 0;
     private final Set<UUID> tradingPlayerIds = new LinkedHashSet<>();
@@ -134,9 +145,11 @@ public class TravelerEntity extends PathfinderMob implements MenuProvider {
         this.entityData.define(SPECIAL_QUOTA, 30);
         this.entityData.define(CURRENT_SPECIAL, 5);
         this.entityData.define(REMAINING_TICKS, 24000);
-        this.entityData.define(TITLE, "远疆行商");
+        this.entityData.define(TITLE, "行商");
         this.entityData.define(SPECIAL_ITEM, ItemStack.EMPTY);
         this.entityData.define(COMPLETED_TRIPLE, false);
+        this.entityData.define(PROFESSION_ID, "merchant");
+        this.entityData.define(IS_TRADING, false);
     }
 
     /**
@@ -148,6 +161,7 @@ public class TravelerEntity extends PathfinderMob implements MenuProvider {
 
         TravelerProfession prof = TravelerProfession.getRandom(this.random);
         this.professionId = prof.id;
+        this.entityData.set(PROFESSION_ID, prof.id);
 
         String randName = prof.randomNames.get(this.random.nextInt(prof.randomNames.size()));
         this.setCustomName(Component.literal(prof.title + " · " + randName));
@@ -246,19 +260,32 @@ public class TravelerEntity extends PathfinderMob implements MenuProvider {
         return 0xFFFFAA00;
     }
 
+    public String getProfessionId() {
+        return TravelerProfession.normalizeId(this.entityData.get(PROFESSION_ID));
+    }
+
     public void addTradingPlayer(Player player) {
         if (player != null) {
             this.tradingPlayerIds.add(player.getUUID());
+            if (!this.level().isClientSide()) {
+                this.entityData.set(IS_TRADING, true);
+            }
         }
     }
 
     public void removeTradingPlayer(Player player) {
         if (player != null) {
             this.tradingPlayerIds.remove(player.getUUID());
+            if (!this.level().isClientSide()) {
+                this.entityData.set(IS_TRADING, !this.tradingPlayerIds.isEmpty());
+            }
         }
     }
 
     public boolean isTrading() {
+        if (this.level().isClientSide()) {
+            return this.entityData.get(IS_TRADING);
+        }
         return !this.tradingPlayerIds.isEmpty();
     }
 
@@ -409,6 +436,7 @@ public class TravelerEntity extends PathfinderMob implements MenuProvider {
                 }
                 sPlayer.sendSystemMessage(Component.literal("§c[商队行商] 抱歉，本商队受 " + townName + " 市政与联邦特许专营保护，仅限本聚落及所属联邦子城镇的成员进行贸易！"));
                 sPlayer.playNotifySound(SoundEvents.VILLAGER_NO, SoundSource.NEUTRAL, 1.0F, 1.0F);
+                this.triggerAnim("action_controller", "reject");
                 return InteractionResult.CONSUME;
             }
 
@@ -452,6 +480,7 @@ public class TravelerEntity extends PathfinderMob implements MenuProvider {
                     this.getNavigation().stop();
                     this.getLookControl().setLookAt(focusTarget, 30.0F, 30.0F);
                 }
+                this.entityData.set(IS_TRADING, !this.tradingPlayerIds.isEmpty());
             }
 
             int rem = this.entityData.get(REMAINING_TICKS);
@@ -514,7 +543,6 @@ public class TravelerEntity extends PathfinderMob implements MenuProvider {
     public void setCompletedTriple(boolean completed) { this.entityData.set(COMPLETED_TRIPLE, completed); }
 
     public UUID getTownId() { return townId; }
-    public String getProfessionId() { return professionId; }
     public List<ActiveTrade> getActiveTrades() { return activeTrades; }
 
     // ── NBT 序列化 ───────────────────────────────────────────────────────────
@@ -548,7 +576,10 @@ public class TravelerEntity extends PathfinderMob implements MenuProvider {
     public void readAdditionalSaveData(CompoundTag tag) {
         super.readAdditionalSaveData(tag);
         if (tag.hasUUID("TownId")) this.townId = tag.getUUID("TownId");
-        if (tag.contains("ProfessionId")) this.professionId = tag.getString("ProfessionId");
+        if (tag.contains("ProfessionId")) {
+            this.professionId = TravelerProfession.normalizeId(tag.getString("ProfessionId"));
+            this.entityData.set(PROFESSION_ID, this.professionId);
+        }
         if (tag.contains("WealthQuota")) this.entityData.set(WEALTH_QUOTA, tag.getInt("WealthQuota"));
         if (tag.contains("CurrentWealth")) this.entityData.set(CURRENT_WEALTH, tag.getInt("CurrentWealth"));
         if (tag.contains("FoodQuota")) this.entityData.set(FOOD_QUOTA, tag.getInt("FoodQuota"));
@@ -578,5 +609,41 @@ public class TravelerEntity extends PathfinderMob implements MenuProvider {
             }
             this.sharedPoints = sum;
         }
+    }
+
+    // ── GeckoLib 4 动画状态机与一次性动作触发 ────────────────────────────────
+
+    private static final RawAnimation ANIM_IDLE = RawAnimation.begin().thenLoop("idle");
+    private static final RawAnimation ANIM_WALK = RawAnimation.begin().thenLoop("walk");
+    private static final RawAnimation ANIM_TRADING = RawAnimation.begin().thenLoop("trading");
+    private static final RawAnimation ANIM_PANIC = RawAnimation.begin().thenLoop("panic");
+    private static final RawAnimation ANIM_TRADE_SUCCESS = RawAnimation.begin().thenPlay("trade_success");
+    private static final RawAnimation ANIM_GRAND_SLAM = RawAnimation.begin().thenPlay("grand_slam");
+    private static final RawAnimation ANIM_REJECT = RawAnimation.begin().thenPlay("reject");
+
+    @Override
+    public void registerControllers(AnimatableManager.ControllerRegistrar controllers) {
+        controllers.add(new AnimationController<>(this, "main_controller", 4, state -> {
+            if (this.hurtTime > 0 || this.getLastHurtByMob() != null || this.getDeltaMovement().horizontalDistanceSqr() > 0.025) {
+                return state.setAndContinue(ANIM_PANIC);
+            }
+            if (this.isTrading()) {
+                return state.setAndContinue(ANIM_TRADING);
+            }
+            if (state.isMoving()) {
+                return state.setAndContinue(ANIM_WALK);
+            }
+            return state.setAndContinue(ANIM_IDLE);
+        }));
+
+        controllers.add(new AnimationController<>(this, "action_controller", 0, state -> PlayState.STOP)
+                .triggerableAnim("trade_success", ANIM_TRADE_SUCCESS)
+                .triggerableAnim("grand_slam", ANIM_GRAND_SLAM)
+                .triggerableAnim("reject", ANIM_REJECT));
+    }
+
+    @Override
+    public AnimatableInstanceCache getAnimatableInstanceCache() {
+        return this.geoCache;
     }
 }
