@@ -66,6 +66,7 @@ public class TravelerEntity extends PathfinderMob implements MenuProvider, GeoEn
     private static final EntityDataAccessor<Boolean> COMPLETED_TRIPLE = SynchedEntityData.defineId(TravelerEntity.class, EntityDataSerializers.BOOLEAN);
     private static final EntityDataAccessor<String> PROFESSION_ID = SynchedEntityData.defineId(TravelerEntity.class, EntityDataSerializers.STRING);
     private static final EntityDataAccessor<Boolean> IS_TRADING = SynchedEntityData.defineId(TravelerEntity.class, EntityDataSerializers.BOOLEAN);
+    private static final EntityDataAccessor<Boolean> SHOWING_LEDGER_IDLE = SynchedEntityData.defineId(TravelerEntity.class, EntityDataSerializers.BOOLEAN);
 
     private final AnimatableInstanceCache geoCache = GeckoLibUtil.createInstanceCache(this);
 
@@ -91,6 +92,12 @@ public class TravelerEntity extends PathfinderMob implements MenuProvider, GeoEn
     private final List<ActiveTrade> activeTrades = new ArrayList<>();
     private int sharedPoints = 0;
     private final Set<UUID> tradingPlayerIds = new LinkedHashSet<>();
+
+    // 活人感待机小动作 & 靠近挥手状态 (仅服务端调度)
+    private int greetCooldown = 0;
+    private int idleFidgetCooldown = 140;
+    private int ledgerIdleTicks = 0;
+    private int lastFidgetIdx = -1;
 
     public TravelerEntity(EntityType<? extends PathfinderMob> type, Level level) {
         super(type, level);
@@ -150,6 +157,7 @@ public class TravelerEntity extends PathfinderMob implements MenuProvider, GeoEn
         this.entityData.define(COMPLETED_TRIPLE, false);
         this.entityData.define(PROFESSION_ID, "merchant");
         this.entityData.define(IS_TRADING, false);
+        this.entityData.define(SHOWING_LEDGER_IDLE, false);
     }
 
     /**
@@ -287,6 +295,10 @@ public class TravelerEntity extends PathfinderMob implements MenuProvider, GeoEn
             return this.entityData.get(IS_TRADING);
         }
         return !this.tradingPlayerIds.isEmpty();
+    }
+
+    public boolean isShowingLedger() {
+        return this.isTrading() || this.entityData.get(SHOWING_LEDGER_IDLE);
     }
 
     // ── 城镇共享积分管理与消费 ────────────────────────────────────────────────
@@ -486,6 +498,73 @@ public class TravelerEntity extends PathfinderMob implements MenuProvider, GeoEn
                 this.entityData.set(IS_TRADING, nowTrading);
             }
 
+            // ── 活人感待机小动作 & 玩家靠近挥手迎客 ──────────────────────────
+            if (this.greetCooldown > 0) {
+                this.greetCooldown--;
+            }
+
+            boolean isPanicking = this.hurtTime > 0 || this.getLastHurtByMob() != null;
+            boolean isStationary = !nowTrading && !isPanicking && this.getDeltaMovement().horizontalDistanceSqr() < 0.002;
+
+            if (this.ledgerIdleTicks > 0) {
+                this.ledgerIdleTicks--;
+                if (this.ledgerIdleTicks <= 0 || !isStationary) {
+                    this.ledgerIdleTicks = 0;
+                    if (this.entityData.get(SHOWING_LEDGER_IDLE)) {
+                        this.entityData.set(SHOWING_LEDGER_IDLE, false);
+                    }
+                }
+            } else if (this.entityData.get(SHOWING_LEDGER_IDLE)) {
+                this.entityData.set(SHOWING_LEDGER_IDLE, false);
+            }
+
+            if (isStationary) {
+                // 1. 每 10 tick 检测 5 格内玩家，触发挥手招揽
+                if (this.greetCooldown <= 0 && this.tickCount % 10 == 0) {
+                    Player nearestPlayer = null;
+                    double bestDist = 25.0D; // 5.0^2
+                    for (Player p : this.level().players()) {
+                        if (p.isAlive() && !p.isSpectator() && !p.isCrouching()) {
+                            double d = this.distanceToSqr(p);
+                            if (d <= bestDist) {
+                                bestDist = d;
+                                nearestPlayer = p;
+                            }
+                        }
+                    }
+                    if (nearestPlayer != null) {
+                        this.getLookControl().setLookAt(nearestPlayer, 30.0F, 30.0F);
+                        this.triggerAnim("idle_fidget_controller", "greet_wave");
+                        this.greetCooldown = 400; // 20 秒冷却
+                        this.idleFidgetCooldown = Math.max(this.idleFidgetCooldown, 80);
+                    }
+                }
+
+                // 2. 随机待机小动作
+                if (this.idleFidgetCooldown > 0) {
+                    this.idleFidgetCooldown--;
+                } else {
+                    String[] fidgets = {
+                            "idle_adjust_pack",
+                            "idle_check_ledger",
+                            "idle_look_around",
+                            "idle_stretch",
+                            "idle_tip_hat"
+                    };
+                    int idx = this.random.nextInt(fidgets.length);
+                    if (idx == this.lastFidgetIdx) {
+                        idx = (idx + 1 + this.random.nextInt(fidgets.length - 1)) % fidgets.length;
+                    }
+                    this.lastFidgetIdx = idx;
+                    this.triggerAnim("idle_fidget_controller", fidgets[idx]);
+                    if (idx == 1) { // idle_check_ledger
+                        this.ledgerIdleTicks = 52; // ~2.6s
+                        this.entityData.set(SHOWING_LEDGER_IDLE, true);
+                    }
+                    this.idleFidgetCooldown = 120 + this.random.nextInt(140); // 6~13 秒
+                }
+            }
+
             int rem = this.entityData.get(REMAINING_TICKS);
             if (rem > 0) {
                 this.entityData.set(REMAINING_TICKS, rem - 1);
@@ -624,6 +703,13 @@ public class TravelerEntity extends PathfinderMob implements MenuProvider, GeoEn
     private static final RawAnimation ANIM_GRAND_SLAM = RawAnimation.begin().thenPlay("grand_slam");
     private static final RawAnimation ANIM_REJECT = RawAnimation.begin().thenPlay("reject");
 
+    private static final RawAnimation ANIM_IDLE_ADJUST_PACK = RawAnimation.begin().thenPlay("idle_adjust_pack");
+    private static final RawAnimation ANIM_IDLE_CHECK_LEDGER = RawAnimation.begin().thenPlay("idle_check_ledger");
+    private static final RawAnimation ANIM_IDLE_LOOK_AROUND = RawAnimation.begin().thenPlay("idle_look_around");
+    private static final RawAnimation ANIM_IDLE_STRETCH = RawAnimation.begin().thenPlay("idle_stretch");
+    private static final RawAnimation ANIM_IDLE_TIP_HAT = RawAnimation.begin().thenPlay("idle_tip_hat");
+    private static final RawAnimation ANIM_GREET_WAVE = RawAnimation.begin().thenPlay("greet_wave");
+
     @Override
     public void registerControllers(AnimatableManager.ControllerRegistrar controllers) {
         controllers.add(new AnimationController<>(this, "main_controller", 3, state -> {
@@ -647,6 +733,22 @@ public class TravelerEntity extends PathfinderMob implements MenuProvider, GeoEn
                 .triggerableAnim("trade_success", ANIM_TRADE_SUCCESS)
                 .triggerableAnim("grand_slam", ANIM_GRAND_SLAM)
                 .triggerableAnim("reject", ANIM_REJECT));
+
+        controllers.add(new AnimationController<>(this, "idle_fidget_controller", 5, state -> {
+            boolean isWalking = state.isMoving()
+                    || this.walkAnimation.speed() > 0.015F
+                    || this.getDeltaMovement().horizontalDistanceSqr() > 0.0002;
+            if (isWalking || this.isTrading() || this.hurtTime > 0 || this.getLastHurtByMob() != null) {
+                return PlayState.STOP;
+            }
+            return PlayState.CONTINUE;
+        })
+                .triggerableAnim("idle_adjust_pack", ANIM_IDLE_ADJUST_PACK)
+                .triggerableAnim("idle_check_ledger", ANIM_IDLE_CHECK_LEDGER)
+                .triggerableAnim("idle_look_around", ANIM_IDLE_LOOK_AROUND)
+                .triggerableAnim("idle_stretch", ANIM_IDLE_STRETCH)
+                .triggerableAnim("idle_tip_hat", ANIM_IDLE_TIP_HAT)
+                .triggerableAnim("greet_wave", ANIM_GREET_WAVE));
     }
 
     @Override

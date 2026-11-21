@@ -64,10 +64,10 @@ public class TravelerGeoModel extends GeoModel<TravelerEntity> {
             }
         }
 
-        // 3. 手持账本：仅在交易期间或成交动画时显示
+        // 3. 手持账本：在交易期间或闲置翻看账本小动作时显示
         CoreGeoBone ledger = getAnimationProcessor().getBone("prop_ledger");
         if (ledger != null) {
-            ledger.setHidden(!animatable.isTrading());
+            ledger.setHidden(!animatable.isShowingLedger());
         }
     }
 }
