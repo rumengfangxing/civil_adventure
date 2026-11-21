@@ -1,9 +1,8 @@
 # Civil Adventure 1.5.0 — Phase 3 远疆商队行商 UI 重构与贸易交互审查报告
 
-> **审查范围**：远疆商队行商（`TravelerEntity`）交易台物理双窗重构、双页签分流、供求模拟预估、离散行步进滚动商店、分段引导板及交互加固  
-> **涉及 Commit 脉络**：`0f75741` $\rightarrow$ `67cbc3c` $\rightarrow$ `a68ceb8` $\rightarrow$ `e5b7e95` $\rightarrow$ `7f3b67c`  
-> **代码变动统计**：5 个核心文件，`+1,190` 行新增，`-316` 行精简重构  
-> **构建状态**：离线编译与重混淆打包通过（`BUILD SUCCESSFUL in 9s`），JAR 已部署至测试整合包  
+> **审查范围**：远疆商队行商（`TravelerEntity`）交易台物理双窗重构、城镇共享积分与准入校验、8 职业 GeckoLib 4 骨骼模型（13 组动画 + 夜光）与定制像素 UI  
+> **涉及 Commit 脉络**：`0f75741` $\rightarrow$ `67cbc3c` $\rightarrow$ `a68ceb8` $\rightarrow$ `e5b7e95` $\rightarrow$ `7f3b67c` $\rightarrow$ `5fdafb8` $\rightarrow$ `c3ad4f0` $\rightarrow$ `2f41182` $\rightarrow$ `aa4466c`  
+> **构建状态**：离线编译与重混淆打包通过（`BUILD SUCCESSFUL in 13s`），516KB JAR 已部署至测试整合包  
 
 ---
 
@@ -29,6 +28,10 @@ gitGraph
    commit id: "a68ceb8" tag: "Caravan-Desk-Overhaul"
    commit id: "e5b7e95" tag: "Guide-Pagination-&-Polish"
    commit id: "7f3b67c" tag: "UI-Review-Issues-Resolved"
+   commit id: "5fdafb8" tag: "Shared-Points-&-Auth"
+   commit id: "c3ad4f0" tag: "GeckoLib4-8Prof-&-ArtUI"
+   commit id: "2f41182" tag: "Walk-Anim-Fix"
+   commit id: "aa4466c" tag: "13-Anims-Idle-Fidgets"
 ```
 
 ### Commit 1: `67cbc3c` — 交易锁、5格托盘与购买空气漏洞修复
@@ -78,6 +81,15 @@ gitGraph
   - 移除了 `menu.getClientTrades().indexOf(t)` 循环查找，直接采用 `hoveredTradeIndex` 下标访问列表，消除 $O(N^2)$ 开销并避免 `SyncedTrade` Record 等值比较导致的悬停错位。
 * **UI-04 切页零帧延迟刷新**：
   - 抽取 `refreshSupplyPreview()` 并在 `rebuildWidgets()` 末尾立即调用，保证切回供货页或初次开窗瞬间即可准确激活 `[◀ 交付]` 按钮并显示呼吸条。
+
+### Commit 5: `5fdafb8` — 城镇共享积分池与主城/子城镇成员特许准入
+* **共享积分池 (`sharedPoints`)**：废除单人 UUID 隔离积分，改为整座聚落共享同一贸易积分池，实时向所有查看者广播同步（自动兼容旧存档单人积分求和迁移）。
+* **特许准入保护 (`canPlayerInteractWithTraveler`)**：仅限本城镇镇长/登记成员/领地床位居民，以及所属联邦盟主与全部下辖子城镇成员可开启贸易，非成员拦截并触发拒绝动作与提示；新增 `/civil_adventure town member add/remove/list` 指令。
+
+### Commit 6~8: `c3ad4f0` / `2f41182` / `aa4466c` — 8 职业 GeckoLib 4 模型（13 组动画 + 夜光）与定制像素 UI
+* **8 职业扩充与旧存档归一化**：`TravelerProfession` 扩充至 `merchant` / `scholar` / `chef` / `armorer` / `explorer` / `alchemist` / `artisan` / `collector`，并自动迁移 `"trader"` / `"gourmet"` / `"arms_merchant"` 旧 ID。
+* **GeckoLib 4 骨骼模型与 13 组动画**：`TravelerGeoModel` + `TravelerRenderer`（含 `AutoGlowingGeoLayer` 夜光层），支持 8 职业头饰 `hat_*` / 背部挂件 `pack_*` 与账本 `prop_ledger` 动态显隐；实现 `main_controller`（修复 `0.5D` 漫步滑步阈值）、`action_controller`（`trade_success` / `grand_slam` / `reject`）及 `idle_fidget_controller`（5 组随机待机小动作 + 靠近 5 格挥手招揽 `greet_wave`）。
+* **定制像素贴图 UI**：`TravelerScreen` 全面接入 `traveler_desk.png` 与 `traveler_widgets.png`（`256×256`），清除全部原版灰石按钮与 Unicode Emoji，新增逗留倒计时、空槽占位暗纹与 2 页精简图文引导。
 
 ---
 
