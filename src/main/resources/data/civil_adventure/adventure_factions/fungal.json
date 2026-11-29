@@ -3,9 +3,26 @@
   "color": "#33CC55",
   "min_dominance_score": 10.0,
   "structures": [
+    "spore:biomass_tower",
+    "spore:cathedral",
+    "spore:cell",
+    "spore:celltower",
+    "spore:church",
+    "spore:hospital",
+    "spore:iceberg_mines",
+    "spore:lab",
+    "spore:lodge",
+    "spore:mass_grave",
+    "spore:military_camp",
+    "spore:mines",
+    "spore:prison",
+    "biomancy:abandoned_lab",
+    "biomancy:vault",
+    "biomancy:carcass_worm",
+    "biomancy:keter_worm",
     "biomancy:flesh_nest"
   ],
-  "structure_base_score": 500.0,
+  "structure_base_score": 1200.0,
   "entity_whitelist": {
     "tags": [
       "#civil_adventure:fungal_entities"

@@ -1,0 +1,61 @@
+{
+  "name": "civil_adventure.faction.illager.name",
+  "color": "#D96B43",
+  "min_dominance_score": 3.5,
+  "structures": [
+    "goety:black_assembly",
+    "goety:blighted_shack",
+    "goety:buried_ritual",
+    "goety:crypt",
+    "goety:dark_manor",
+    "goety:final_terminal",
+    "goety:graveyard",
+    "goety:mangrove_tower",
+    "goety:ominous_blacksmith",
+    "goety:royal_tribute",
+    "goety:ruined_monastery",
+    "goety:secluded_igloo",
+    "goety:sorcerous_keep",
+    "goety:spider_den",
+    "goety:wind_shrine",
+    "goety:wrecked_mansion",
+    "goety_revelation:church",
+    "goety_revelation:frostyard",
+    "goetydelight:abandoned_camp",
+    "goetydelight:ectoplasmic_melon_field"
+  ],
+  "structure_base_score": 1200.0,
+  "entity_whitelist": {
+    "tags": [
+      "#minecraft:raiders"
+    ],
+    "entities": [
+      "minecraft:pillager",
+      "minecraft:vindicator",
+      "minecraft:evoker",
+      "minecraft:illusioner",
+      "minecraft:ravager",
+      "minecraft:witch"
+    ]
+  },
+  "blocks": {},
+  "tags": {
+    "is_tag": "civil_adventure:is_illager_cult",
+    "not_tag": "civil_adventure:not_illager_cult"
+  },
+  "dominant_buffs": {
+    "attributes": [
+      {
+        "attribute": "minecraft:generic.attack_damage",
+        "amount": 0.15,
+        "operation": 2
+      }
+    ],
+    "effects": []
+  },
+  "dominance_broadcast": {
+    "title": "§c【该地区已易主】",
+    "slogan": "§6战旗更替：该区域已落入【灾厄诡厄派系】控制之下",
+    "sound": "minecraft:event.raid.horn"
+  }
+}

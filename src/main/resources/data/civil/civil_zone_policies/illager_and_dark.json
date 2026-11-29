@@ -1,0 +1,43 @@
+{
+  "_comment": "Civillis zone policy for Goety / Goety Revelation / Goety Delight / Dragon hostile structures.",
+  "replace": false,
+  "entries": [
+    {
+      "id": "goety_illager_and_dark_structures",
+      "structures": [
+        "goety:black_assembly",
+        "goety:blighted_shack",
+        "goety:buried_ritual",
+        "goety:crypt",
+        "goety:dark_manor",
+        "goety:final_terminal",
+        "goety:graveyard",
+        "goety:mangrove_tower",
+        "goety:ominous_blacksmith",
+        "goety:royal_tribute",
+        "goety:ruined_monastery",
+        "goety:secluded_igloo",
+        "goety:sorcerous_keep",
+        "goety:spider_den",
+        "goety:wind_shrine",
+        "goety:wrecked_mansion",
+        "goety_revelation:church",
+        "goety_revelation:frostyard",
+        "goetydelight:abandoned_camp",
+        "goetydelight:ectoplasmic_melon_field",
+        "collections_of_optimizations:fire_dragon_cave",
+        "collections_of_optimizations:fire_dragon_roost",
+        "collections_of_optimizations:ice_dragon_cave",
+        "collections_of_optimizations:ice_dragon_roost",
+        "collections_of_optimizations:lightning_dragon_cave",
+        "collections_of_optimizations:lightning_dragon_roost",
+        "bons_and_furious:iaf_fire_cave",
+        "bons_and_furious:iaf_ice_cave",
+        "bons_and_furious:iaf_lightning_cave"
+      ],
+      "rules": {
+        "allow_hostile_spawn": true
+      }
+    }
+  ]
+}
