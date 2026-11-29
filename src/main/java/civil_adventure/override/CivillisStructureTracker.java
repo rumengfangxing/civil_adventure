@@ -91,13 +91,14 @@ public final class CivillisStructureTracker {
                 double defaultBase = faction.structureBaseScore();
                 double remaining = getRemainingScore(level, rootKey, defaultBase);
                 if (remaining > 0.0) {
-                    // 计算结构所覆盖的区块总数，分摊基础分，避免多区块大结构总分倍增膨胀
+                    // 计算结构所覆盖的区块总数，分摊基础分；同时为未肃清的活跃结构设置单区块保底分，防止超大占地结构被稀释后低于 ZONE_THRESHOLD 而被文礼误判为文明区
                     int minXChunk = box.minX() >> 4;
                     int maxXChunk = box.maxX() >> 4;
                     int minZChunk = box.minZ() >> 4;
                     int maxZChunk = box.maxZ() >> 4;
                     int chunkCount = Math.max(1, (maxXChunk - minXChunk + 1) * (maxZChunk - minZChunk + 1));
-                    double perChunkScore = remaining / chunkCount;
+                    double minActivePerChunk = Math.min(remaining, Math.max(4.0, faction.minDominanceScore()));
+                    double perChunkScore = Math.max(remaining / chunkCount, minActivePerChunk);
                     result.add(new ActiveStructure(rootKey, faction, perChunkScore));
                 }
             }
