@@ -235,6 +235,9 @@ public class AdventureScoreService {
     public void tickCooldown(ServerLevel level, long currentTick) {
         ResourceLocation dim = level.dimension().location();
 
+        // 阶段二：在服务端主线程消化 CityWorld 异步规划完成的区块探测与活城核心登记
+        civil_adventure.compat.CityWorldDistrictBridge.tickPendingProbes(level, this);
+
         // 驱动平滑倒灌回弹波
         tickDecayWaves(level, currentTick);
 
@@ -348,6 +351,9 @@ public class AdventureScoreService {
     }
 
     public void onChunkLoaded(ServerLevel level, net.minecraft.world.level.chunk.ChunkAccess chunk, int cx, int cz) {
+        // 阶段一：非阻塞探测 CityWorld 区块（绝不在 Worker-Main 调用 rebuildClusters）
+        civil_adventure.compat.CityWorldDistrictBridge.onChunkLoaded(level, cx, cz, this);
+
         ResourceLocation dim = level.dimension().location();
         long key = ChunkCoordPacker.pack(cx, cz);
         float[] rawScores = AdventureScanner.scanChunkFactions(level, chunk, cx, cz);
@@ -606,7 +612,7 @@ public class AdventureScoreService {
                 List<CivillisStructureTracker.ActiveStructure> activeStructs =
                         CivillisStructureTracker.getActiveStructures(level, cx, cz);
                 for (CivillisStructureTracker.ActiveStructure as : activeStructs) {
-                    if (ignoredSet.contains(as.faction().id().toString())) continue;
+                    if (as.faction().isCivilization() || ignoredSet.contains(as.faction().id().toString())) continue;
                     if (!processedStructures.add(as.rootKey())) continue;
 
                     double structTotal = CivillisStructureTracker.getRemainingScore(level, as.rootKey(), as.faction().structureBaseScore());
@@ -717,7 +723,7 @@ public class AdventureScoreService {
                 List<CivillisStructureTracker.ActiveStructure> structs =
                         CivillisStructureTracker.getActiveStructures(level, cx, cz);
                 for (CivillisStructureTracker.ActiveStructure as : structs) {
-                    if (ignoredSet.contains(as.faction().id().toString())) continue;
+                    if (as.faction().isCivilization() || ignoredSet.contains(as.faction().id().toString())) continue;
                     if (as.remainingScore() > 0.001) {
                         return true;
                     }

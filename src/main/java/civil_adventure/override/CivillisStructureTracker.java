@@ -129,6 +129,12 @@ public final class CivillisStructureTracker {
             }
         } catch (Exception ignored) {}
 
+        // 叠加 CityWorld 4x4 区块街区虚拟结构
+        ActiveStructure cwStruct = civil_adventure.compat.CityWorldDistrictBridge.getActiveDistrictStructure(level, cx, cz);
+        if (cwStruct != null) {
+            result.add(cwStruct);
+        }
+
         return result;
     }
 
@@ -249,6 +255,6 @@ public final class CivillisStructureTracker {
     }
 
     public static void clearInMemory() {
-        // 持久化存储由 CleansedStructureStorage 管理
+        civil_adventure.compat.CityWorldDistrictBridge.clearInMemory();
     }
 }
