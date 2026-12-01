@@ -11,7 +11,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
  * 挂载至 Xaero 大地图 GuiMap 视口：
- * 在 renderPreDropdown 阶段（地图底层渲染完毕、菜单/工具提示绘制之前）直接将 CoreShader Quad 投影绘制在地图上。
+ * 在 renderPreDropdown 阶段（地图底层渲染完毕、菜单/工具提示绘制之前）绘制克制战术徽章、角标与悬停详情浮窗。
  */
 @Pseudo
 @Mixin(targets = "xaero.map.gui.GuiMap", remap = false)
@@ -36,6 +36,8 @@ public class GuiMapMixin {
                 this.scale,
                 guiGraphics.guiWidth(),
                 guiGraphics.guiHeight(),
+                mouseX,
+                mouseY,
                 partialTicks
             );
         }
