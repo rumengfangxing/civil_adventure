@@ -14,14 +14,18 @@ import civil_adventure.score.AdventureBlockLoader;
 import civil_adventure.score.AdventureScoreService;
 import civil_adventure.override.CleansedStructureStorage;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.server.packs.resources.SimplePreparableReloadListener;
 import net.minecraft.util.profiling.ProfilerFiller;
+import net.minecraft.world.item.CreativeModeTab;
 import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockBehaviour;
@@ -74,6 +78,8 @@ public class CivilAdventureMod {
         DeferredRegister.create(ForgeRegistries.MENU_TYPES, MOD_ID);
     public static final DeferredRegister<net.minecraft.world.entity.EntityType<?>> ENTITY_TYPES =
         DeferredRegister.create(ForgeRegistries.ENTITY_TYPES, MOD_ID);
+    public static final DeferredRegister<CreativeModeTab> CREATIVE_MODE_TABS =
+        DeferredRegister.create(Registries.CREATIVE_MODE_TAB, MOD_ID);
 
     public static final RegistryObject<net.minecraft.world.entity.EntityType<civil_adventure.entity.TravelerEntity>> TRAVELER_ENTITY =
         ENTITY_TYPES.register("traveler", () ->
@@ -126,6 +132,17 @@ public class CivilAdventureMod {
         MENUS.register("town_hall",
             () -> net.minecraftforge.common.extensions.IForgeMenuType.create(civil_adventure.menu.TownHallMenu::new));
 
+    public static final RegistryObject<CreativeModeTab> CIVIL_ADVENTURE_TAB =
+        CREATIVE_MODE_TABS.register("civil_adventure_tab", () -> CreativeModeTab.builder()
+            .title(Component.translatable("itemGroup.civil_adventure"))
+            .icon(() -> new ItemStack(SUPPRESSOR_ITEM.get()))
+            .displayItems((parameters, output) -> {
+                output.accept(SUPPRESSOR_ITEM.get());
+                output.accept(TOWN_HALL_ITEM.get());
+                output.accept(TRAVELER_TOKEN.get());
+            })
+            .build());
+
     private static volatile AdventureScoreService scoreService;
     private static volatile EntityFactionTagManager entityTagManager;
 
@@ -145,6 +162,7 @@ public class CivilAdventureMod {
         BLOCK_ENTITIES.register(modBus);
         MENUS.register(modBus);
         ENTITY_TYPES.register(modBus);
+        CREATIVE_MODE_TABS.register(modBus);
         modBus.addListener(this::onCreativeTab);
         modBus.addListener(this::onEntityAttributeCreation);
 
