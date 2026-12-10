@@ -1,6 +1,5 @@
 package civil_adventure.siege;
 
-import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
@@ -11,7 +10,7 @@ import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * 维度级自定义脱离结构城镇存储器（基于 SavedData 持久化落盘）。
+ * 维度级自定义脱离结构敌对城镇/据点存储器（基于 SavedData 持久化落盘）。
  */
 public class CustomTerritoryStorage extends SavedData {
 
@@ -53,6 +52,13 @@ public class CustomTerritoryStorage extends SavedData {
     }
 
     public synchronized void addTerritory(CustomTerritoryRecord record) {
+        // [修复 CW-02] 若同一 UUID 发生改名，先清理旧名称索引，避免幽灵键残留
+        CustomTerritoryRecord prevSameId = territoriesById.get(record.id());
+        if (prevSameId != null) {
+            String prevKey = prevSameId.name().toLowerCase(Locale.ROOT);
+            territoriesByName.remove(prevKey, record.id());
+        }
+
         String key = record.name().toLowerCase(Locale.ROOT);
         UUID oldId = territoriesByName.put(key, record.id());
         if (oldId != null && !oldId.equals(record.id())) {

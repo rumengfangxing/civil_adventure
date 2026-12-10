@@ -191,6 +191,7 @@ public class AdventureScoreService {
         chunkScores.clear();
         chunkSuppression.clear();
         clusterManagers.clear();
+        nodeManagers.clear();
         dirtyChunks.clear();
         cooldownEnds.clear();
         activeSuppressorBubbles.clear();
@@ -840,5 +841,7 @@ public class AdventureScoreService {
         var rawMap = chunkScores.get(dim);
         if (rawMap != null) rawMap.remove(key);
         // 保留 chunkSuppression，避免正在运行的压制核心在区块卸载重载后账目失步
+        // [修复 CW-01] 同步通知 CityWorld 街区桥清理已卸载区块，防止长期跑图内存泄漏
+        civil_adventure.compat.CityWorldDistrictBridge.onChunkUnloaded(level, cx, cz);
     }
 }

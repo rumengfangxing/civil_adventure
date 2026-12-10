@@ -9,10 +9,11 @@ import civil_adventure.data.AdventureFuelLoader;
 import civil_adventure.entity.EntityFactionTagManager;
 import civil_adventure.faction.FactionDefinition;
 import civil_adventure.faction.FactionRegistry;
+import civil_adventure.faction.event.DominanceBroadcastHandler;
 import civil_adventure.network.AdventureTransitionPayload;
+import civil_adventure.override.CleansedStructureStorage;
 import civil_adventure.score.AdventureBlockLoader;
 import civil_adventure.score.AdventureScoreService;
-import civil_adventure.override.CleansedStructureStorage;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
@@ -43,7 +44,6 @@ import net.minecraftforge.fml.ModLoadingContext;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.common.Mod.EventBusSubscriber;
 import net.minecraftforge.fml.config.ModConfig;
-import net.minecraftforge.fml.loading.FMLEnvironment;
 import net.minecraftforge.network.NetworkRegistry;
 import net.minecraftforge.network.PacketDistributor;
 import net.minecraftforge.network.simple.SimpleChannel;
@@ -67,35 +67,15 @@ public class CivilAdventureMod {
         new ResourceLocation(MOD_ID, "main"),
         () -> "1.0", s -> true, s -> true);
 
-    // ── 方块注册 ────────────────────────────────────────
+    // ── 核心方块与物品注册（精简重构版：仅保留冒险区压制核心） ──
     public static final DeferredRegister<Block> BLOCKS =
         DeferredRegister.create(ForgeRegistries.BLOCKS, MOD_ID);
     public static final DeferredRegister<Item> ITEMS =
         DeferredRegister.create(ForgeRegistries.ITEMS, MOD_ID);
     public static final DeferredRegister<BlockEntityType<?>> BLOCK_ENTITIES =
         DeferredRegister.create(ForgeRegistries.BLOCK_ENTITY_TYPES, MOD_ID);
-    public static final DeferredRegister<net.minecraft.world.inventory.MenuType<?>> MENUS =
-        DeferredRegister.create(ForgeRegistries.MENU_TYPES, MOD_ID);
-    public static final DeferredRegister<net.minecraft.world.entity.EntityType<?>> ENTITY_TYPES =
-        DeferredRegister.create(ForgeRegistries.ENTITY_TYPES, MOD_ID);
     public static final DeferredRegister<CreativeModeTab> CREATIVE_MODE_TABS =
         DeferredRegister.create(Registries.CREATIVE_MODE_TAB, MOD_ID);
-
-    public static final RegistryObject<net.minecraft.world.entity.EntityType<civil_adventure.entity.TravelerEntity>> TRAVELER_ENTITY =
-        ENTITY_TYPES.register("traveler", () ->
-            net.minecraft.world.entity.EntityType.Builder.<civil_adventure.entity.TravelerEntity>of(
-                civil_adventure.entity.TravelerEntity::new, net.minecraft.world.entity.MobCategory.MISC)
-                .sized(0.6F, 1.8F)
-                .clientTrackingRange(10)
-                .build("traveler"));
-
-    public static final RegistryObject<Item> TRAVELER_TOKEN = ITEMS.register(
-        "traveler_token",
-        () -> new Item(new Item.Properties().rarity(net.minecraft.world.item.Rarity.RARE)));
-
-    public static final RegistryObject<net.minecraft.world.inventory.MenuType<civil_adventure.menu.TravelerMenu>> TRAVELER_MENU =
-        MENUS.register("traveler_menu", () ->
-            net.minecraftforge.common.extensions.IForgeMenuType.create(civil_adventure.menu.TravelerMenu::new));
 
     public static final RegistryObject<AdventureSuppressorBlock> SUPPRESSOR_BLOCK = BLOCKS.register(
         "adventure_suppressor",
@@ -112,35 +92,11 @@ public class CivilAdventureMod {
             () -> BlockEntityType.Builder.of(
                 AdventureSuppressorBlockEntity::new, SUPPRESSOR_BLOCK.get()).build(null));
 
-    public static final RegistryObject<civil_adventure.block.TownHallMonolithBlock> TOWN_HALL_BLOCK = BLOCKS.register(
-        "town_hall_monolith",
-        () -> new civil_adventure.block.TownHallMonolithBlock(BlockBehaviour.Properties.of()
-            .strength(4.0F, 1200.0F)
-            .lightLevel(s -> 10)
-            .requiresCorrectToolForDrops()));
-
-    public static final RegistryObject<Item> TOWN_HALL_ITEM = ITEMS.register(
-        "town_hall_monolith",
-        () -> new net.minecraft.world.item.BlockItem(TOWN_HALL_BLOCK.get(), new Item.Properties()));
-
-    public static final RegistryObject<BlockEntityType<civil_adventure.block.TownHallMonolithBlockEntity>> TOWN_HALL_BLOCK_ENTITY =
-        BLOCK_ENTITIES.register("town_hall_monolith",
-            () -> BlockEntityType.Builder.of(
-                civil_adventure.block.TownHallMonolithBlockEntity::new, TOWN_HALL_BLOCK.get()).build(null));
-
-    public static final RegistryObject<net.minecraft.world.inventory.MenuType<civil_adventure.menu.TownHallMenu>> TOWN_HALL_MENU =
-        MENUS.register("town_hall",
-            () -> net.minecraftforge.common.extensions.IForgeMenuType.create(civil_adventure.menu.TownHallMenu::new));
-
     public static final RegistryObject<CreativeModeTab> CIVIL_ADVENTURE_TAB =
         CREATIVE_MODE_TABS.register("civil_adventure_tab", () -> CreativeModeTab.builder()
             .title(Component.translatable("itemGroup.civil_adventure"))
             .icon(() -> new ItemStack(SUPPRESSOR_ITEM.get()))
-            .displayItems((parameters, output) -> {
-                output.accept(SUPPRESSOR_ITEM.get());
-                output.accept(TOWN_HALL_ITEM.get());
-                output.accept(TRAVELER_TOKEN.get());
-            })
+            .displayItems((parameters, output) -> output.accept(SUPPRESSOR_ITEM.get()))
             .build());
 
     private static volatile AdventureScoreService scoreService;
@@ -160,11 +116,8 @@ public class CivilAdventureMod {
         BLOCKS.register(modBus);
         ITEMS.register(modBus);
         BLOCK_ENTITIES.register(modBus);
-        MENUS.register(modBus);
-        ENTITY_TYPES.register(modBus);
         CREATIVE_MODE_TABS.register(modBus);
         modBus.addListener(this::onCreativeTab);
-        modBus.addListener(this::onEntityAttributeCreation);
 
         int id = 0;
         CHANNEL.registerMessage(id++, AdventureTransitionPayload.class,
@@ -185,62 +138,6 @@ public class CivilAdventureMod {
                     net.minecraftforge.api.distmarker.Dist.CLIENT,
                     () -> () -> civil_adventure.client.ClientPayloadHandler.handleClusterSync(pkt, ctx.get())
                 );
-                ctx.get().setPacketHandled(true);
-            });
-
-        CHANNEL.registerMessage(id++, civil_adventure.network.TownHallSyncPayload.class,
-            civil_adventure.network.TownHallSyncPayload::write,
-            civil_adventure.network.TownHallSyncPayload::read,
-            (pkt, ctx) -> {
-                net.minecraftforge.fml.DistExecutor.unsafeRunWhenOn(
-                    net.minecraftforge.api.distmarker.Dist.CLIENT,
-                    () -> () -> civil_adventure.client.ClientPayloadHandler.handleTownHallSync(pkt, ctx.get())
-                );
-                ctx.get().setPacketHandled(true);
-            });
-
-        CHANNEL.registerMessage(id++, civil_adventure.network.TownHallActionPayload.class,
-            civil_adventure.network.TownHallActionPayload::write,
-            civil_adventure.network.TownHallActionPayload::read,
-            (pkt, ctx) -> {
-                ctx.get().enqueueWork(() -> {
-                    net.minecraft.server.level.ServerPlayer player = ctx.get().getSender();
-                    if (player != null && player.containerMenu instanceof civil_adventure.menu.TownHallMenu menu) {
-                        menu.handleAction(player, pkt);
-                    }
-                });
-                ctx.get().setPacketHandled(true);
-            });
-
-        CHANNEL.registerMessage(id++, civil_adventure.network.TravelerSyncPayload.class,
-            civil_adventure.network.TravelerSyncPayload::write,
-            civil_adventure.network.TravelerSyncPayload::read,
-            (pkt, ctx) -> {
-                net.minecraftforge.fml.DistExecutor.unsafeRunWhenOn(
-                    net.minecraftforge.api.distmarker.Dist.CLIENT,
-                    () -> () -> civil_adventure.client.ClientPayloadHandler.handleTravelerSync(pkt, ctx.get())
-                );
-                ctx.get().setPacketHandled(true);
-            });
-
-        CHANNEL.registerMessage(id++, civil_adventure.network.TravelerTradePayload.class,
-            civil_adventure.network.TravelerTradePayload::write,
-            civil_adventure.network.TravelerTradePayload::read,
-            (pkt, ctx) -> {
-                ctx.get().enqueueWork(() -> {
-                    net.minecraft.server.level.ServerPlayer player = ctx.get().getSender();
-                    if (player != null && player.containerMenu instanceof civil_adventure.menu.TravelerMenu menu && menu.stillValid(player)) {
-                        if (pkt.action == civil_adventure.network.TravelerTradePayload.Action.SUBMIT_ITEM) {
-                            menu.handleSubmit(player);
-                        } else if (pkt.action == civil_adventure.network.TravelerTradePayload.Action.BUY_TRADE) {
-                            menu.handleBuy(player, pkt.tradeIndex, false);
-                        } else if (pkt.action == civil_adventure.network.TravelerTradePayload.Action.BUY_ALL_TRADE) {
-                            menu.handleBuy(player, pkt.tradeIndex, true);
-                        } else if (pkt.action == civil_adventure.network.TravelerTradePayload.Action.SWITCH_TAB) {
-                            menu.setTab(pkt.tradeIndex == 0 ? civil_adventure.menu.TravelerMenu.Tab.SUPPLY : civil_adventure.menu.TravelerMenu.Tab.SHOP);
-                        }
-                    }
-                });
                 ctx.get().setPacketHandled(true);
             });
 
@@ -266,15 +163,11 @@ public class CivilAdventureMod {
         MinecraftForge.EVENT_BUS.addListener(this::onPlayerLogout);
         MinecraftForge.EVENT_BUS.addListener(this::onPlayerChangeDimension);
         MinecraftForge.EVENT_BUS.addListener(this::onRegisterCommands);
-        MinecraftForge.EVENT_BUS.addListener(civil_adventure.faction.event.DominanceBroadcastHandler::onDominanceChange);
+        MinecraftForge.EVENT_BUS.addListener(DominanceBroadcastHandler::onDominanceChange);
     }
 
     private void onRegisterCommands(net.minecraftforge.event.RegisterCommandsEvent event) {
         civil_adventure.command.CivilAdventureCommand.register(event.getDispatcher());
-    }
-
-    private void onEntityAttributeCreation(net.minecraftforge.event.entity.EntityAttributeCreationEvent event) {
-        event.put(TRAVELER_ENTITY.get(), civil_adventure.entity.TravelerEntity.createAttributes().build());
     }
 
     private void onAddReloadListeners(AddReloadListenerEvent event) {
@@ -312,7 +205,8 @@ public class CivilAdventureMod {
 
         prevPlayerFaction.clear();
         lastTransitionTick.clear();
-        LOGGER.info("[civil_adventure][Step 2/WorldInit] 2.0 宏观生态对抗与威胁场引擎初始化完成");
+        DominanceBroadcastHandler.clearAll();
+        LOGGER.info("[civil_adventure][Step 2/WorldInit] 精简冒险区与敌对城镇引擎初始化完成");
 
         for (ServerLevel level : server.getAllLevels()) {
             int cleansedCount = CleansedStructureStorage.get(level).getCleansedCount();
@@ -326,15 +220,12 @@ public class CivilAdventureMod {
         if (entityTagManager != null) { entityTagManager.clear(); entityTagManager = null; }
         prevPlayerFaction.clear();
         lastTransitionTick.clear();
-        civil_adventure.entity.TravelerSpawner.clear();
+        DominanceBroadcastHandler.clearAll();
     }
 
     private void onServerTick(TickEvent.ServerTickEvent event) {
         if (event.phase != TickEvent.Phase.END) return;
         if (scoreService == null) return;
-
-        // 驱动远方旅客生成与来访调度
-        civil_adventure.entity.TravelerSpawner.tick(event.getServer());
 
         long currentTick = event.getServer().getTickCount();
 
@@ -380,9 +271,6 @@ public class CivilAdventureMod {
                 prevPlayerFaction.put(puid, currentFactionIdx);
             }
         }
-
-        // 4. 驱动联邦与市政方碑跨城镇地缘增益调度
-        civil_adventure.federation.FederationBuffService.onServerTick(event.getServer());
     }
 
     private void onLivingDeath(LivingDeathEvent event) {
@@ -447,7 +335,6 @@ public class CivilAdventureMod {
     private void onCreativeTab(BuildCreativeModeTabContentsEvent event) {
         if (event.getTabKey() == CreativeModeTabs.FUNCTIONAL_BLOCKS) {
             event.accept(SUPPRESSOR_ITEM.get());
-            event.accept(TOWN_HALL_ITEM.get());
         }
     }
 
@@ -455,6 +342,7 @@ public class CivilAdventureMod {
         UUID uuid = event.getEntity().getUUID();
         prevPlayerFaction.remove(uuid);
         lastTransitionTick.remove(uuid);
+        DominanceBroadcastHandler.onPlayerLogout(uuid);
     }
 
     public static AdventureScoreService getScoreService() { return scoreService; }
