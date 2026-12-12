@@ -186,7 +186,7 @@ public class HostileTerritoryNodeManager {
                         "§a【敌对城镇已攻克】",
                         "§f已彻底肃清 §e" + facName + "§f 城镇「" + removed.name() + "」",
                         0x55FF88,
-                        "minecraft:ui.toast.challenge_complete"
+                        95
                 );
             }
         }
@@ -252,15 +252,15 @@ public class HostileTerritoryNodeManager {
                 "§c【敌对城镇已确立】",
                 "§f" + record.name() + " §7(" + origin.displayName() + " · Tier " + record.tier() + ")",
                 dom.colorRgb(),
-                dom.dominanceSound()
+                95
         );
         return record;
     }
 
     private void notifyNearbyPlayers(ServerLevel level, BlockPos center, double radius,
-                                     String title, String subtitle, int colorRgb, String sound) {
+                                     String title, String subtitle, int colorRgb, int durationTicks) {
         double r2 = radius * radius;
-        AdventureNotificationPayload pkt = new AdventureNotificationPayload(title, subtitle, colorRgb, sound);
+        AdventureNotificationPayload pkt = new AdventureNotificationPayload(title, subtitle, colorRgb, durationTicks);
         for (ServerPlayer player : level.players()) {
             if (player.blockPosition().distSqr(center) <= r2) {
                 CivilAdventureMod.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), pkt);

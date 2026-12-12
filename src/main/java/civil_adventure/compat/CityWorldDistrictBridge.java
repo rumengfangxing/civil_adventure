@@ -221,7 +221,7 @@ public final class CityWorldDistrictBridge {
             return null;
         }
 
-        double defaultBase = faction.getStructureBaseScore(virtualId);
+        double defaultBase = faction.getStructureBaseScore(state.virtualStructureId);
         double remaining = CivillisStructureTracker.getRemainingScore(level, rootKey, defaultBase);
         if (remaining <= 0.0) {
             return null;
