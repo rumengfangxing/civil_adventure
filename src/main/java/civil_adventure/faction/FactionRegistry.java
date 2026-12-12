@@ -253,6 +253,20 @@ public final class FactionRegistry {
                         }
                     }
                 }
+                Map<ResourceLocation, Double> structureScores = new HashMap<>();
+                if (root.has("structure_scores") && root.get("structure_scores").isJsonObject()) {
+                    for (Map.Entry<String, JsonElement> se : root.getAsJsonObject("structure_scores").entrySet()) {
+                        String s = se.getKey().trim();
+                        if (!s.isEmpty() && !s.startsWith("#")) {
+                            double val = se.getValue().getAsDouble();
+                            if (val > 0.0) {
+                                ResourceLocation sid = new ResourceLocation(s);
+                                structureScores.put(sid, val);
+                                structureIds.add(sid);
+                            }
+                        }
+                    }
+                }
                 double structureBaseScore = root.has("structure_base_score")
                         ? root.get("structure_base_score").getAsDouble()
                         : 500.0;
@@ -281,6 +295,7 @@ public final class FactionRegistry {
                         blockTags,
                         structureIds,
                         structureTags,
+                        structureScores,
                         structureBaseScore,
                         attrs,
                         effects,

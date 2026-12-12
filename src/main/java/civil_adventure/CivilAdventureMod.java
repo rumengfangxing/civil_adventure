@@ -319,6 +319,9 @@ public class CivilAdventureMod {
         }
 
         scoreService.rebuildClustersImmediately(level);
+        if (entityTagManager != null) {
+            entityTagManager.reconcileOnLogin(player, level);
+        }
         scoreService.syncToPlayer(player);
         LOGGER.info("[civil_adventure][Step 2/WorldInit] 玩家初始区域预热完成，共预热扫描 {} 个已加载区块", scannedCount);
     }
@@ -328,6 +331,9 @@ public class CivilAdventureMod {
         if (event.getEntity() instanceof ServerPlayer player) {
             prevPlayerFaction.remove(player.getUUID());
             scoreService.rebuildClustersImmediately(player.serverLevel());
+            if (entityTagManager != null) {
+                entityTagManager.reconcileOnLogin(player, player.serverLevel());
+            }
             scoreService.syncToPlayer(player);
         }
     }
@@ -340,6 +346,9 @@ public class CivilAdventureMod {
 
     private void onPlayerLogout(PlayerEvent.PlayerLoggedOutEvent event) {
         UUID uuid = event.getEntity().getUUID();
+        if (entityTagManager != null) {
+            entityTagManager.onEntityRemoved(uuid);
+        }
         prevPlayerFaction.remove(uuid);
         lastTransitionTick.remove(uuid);
         DominanceBroadcastHandler.onPlayerLogout(uuid);

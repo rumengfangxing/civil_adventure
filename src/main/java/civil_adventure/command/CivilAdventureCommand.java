@@ -135,19 +135,34 @@ public class CivilAdventureCommand {
 
     private static int listTowns(CommandSourceStack source) {
         ServerLevel level = source.getLevel();
-        Collection<CustomTerritoryRecord> list = AdventureAPI.getAllTowns(level);
-        if (list.isEmpty()) {
-            source.sendSuccess(() -> Component.literal("§e当前世界没有手动创建的结构脱离式城镇/据点。"), false);
+        Collection<civil_adventure.siege.HostileTownRecord> hostileTowns = AdventureAPI.getHostileTowns(level);
+        Collection<CustomTerritoryRecord> customList = AdventureAPI.getAllTowns(level);
+        int conquered = civil_adventure.siege.HostileTownStorage.get(level).getConqueredCount();
+
+        if (hostileTowns.isEmpty() && customList.isEmpty()) {
+            source.sendSuccess(() -> Component.literal("§e当前维度尚无活跃敌对城镇或自定义据点（已攻克历史数: " + conquered + "）。"), false);
             return 0;
         }
 
-        source.sendSuccess(() -> Component.literal("§6=== 当前世界自定义城镇/据点列表 (" + list.size() + ") ==="), false);
-        for (CustomTerritoryRecord rec : list) {
-            source.sendSuccess(() -> Component.literal(String.format("§e- §f%s §7[%s] 位于 (%d, %d, %d) | 半径: %d 区块 | 基础分: %.1f",
-                    rec.name(), rec.factionId(), rec.center().getX(), rec.center().getY(), rec.center().getZ(),
-                    rec.radiusChunks(), rec.baseScore())), false);
+        if (!hostileTowns.isEmpty()) {
+            source.sendSuccess(() -> Component.literal("§c=== 已确立的敌对城镇 (" + hostileTowns.size() + " | 累计已攻克: " + conquered + ") ==="), false);
+            for (civil_adventure.siege.HostileTownRecord town : hostileTowns) {
+                source.sendSuccess(() -> Component.literal(String.format("§c- §f%s §7[%s | %s | Tier %d] 位于 (%d, %d, %d) | 区块: %d | 分值: %.1f (峰值 %.1f)",
+                        town.name(), town.factionId(), town.origin().displayName(), town.tier(),
+                        town.epicenter().getX(), town.epicenter().getY(), town.epicenter().getZ(),
+                        town.chunkCount(), town.currentScore(), town.peakScore())), false);
+            }
         }
-        return list.size();
+
+        if (!customList.isEmpty()) {
+            source.sendSuccess(() -> Component.literal("§6=== 手动自定义据点 (" + customList.size() + ") ==="), false);
+            for (CustomTerritoryRecord rec : customList) {
+                source.sendSuccess(() -> Component.literal(String.format("§e- §f%s §7[%s] 位于 (%d, %d, %d) | 半径: %d 区块 | 基础分: %.1f",
+                        rec.name(), rec.factionId(), rec.center().getX(), rec.center().getY(), rec.center().getZ(),
+                        rec.radiusChunks(), rec.baseScore())), false);
+            }
+        }
+        return hostileTowns.size() + customList.size();
     }
 
     // ── 调试指令实现 ──────────────────────────────────────────────────────────
@@ -182,6 +197,11 @@ public class CivilAdventureCommand {
                 source.sendSuccess(() -> Component.literal(String.format("§f敌对核心: §aTier %d §7| 警戒张力: §e%.1f%% §7| 攻城防抖锁: %s",
                         node.getTier(), node.getAlertTension(), lockStr)), false);
             }
+        }
+        civil_adventure.siege.HostileTownRecord town = AdventureAPI.getHostileTownAt(level, cluster.getEpicenter());
+        if (town != null) {
+            source.sendSuccess(() -> Component.literal(String.format("§f敌对城镇: §c%s §7(%s | Tier %d | 区块 %d | 峰值 %.1f)",
+                    town.name(), town.origin().displayName(), town.tier(), town.chunkCount(), town.peakScore())), false);
         }
         return 1;
     }

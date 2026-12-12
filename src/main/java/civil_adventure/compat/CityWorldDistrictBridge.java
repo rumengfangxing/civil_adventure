@@ -221,7 +221,7 @@ public final class CityWorldDistrictBridge {
             return null;
         }
 
-        double defaultBase = faction.structureBaseScore();
+        double defaultBase = faction.getStructureBaseScore(virtualId);
         double remaining = CivillisStructureTracker.getRemainingScore(level, rootKey, defaultBase);
         if (remaining <= 0.0) {
             return null;
@@ -229,7 +229,7 @@ public final class CityWorldDistrictBridge {
 
         double minActivePerChunk = Math.min(remaining, Math.max(4.0, faction.minDominanceScore()));
         double perChunkScore = Math.max(remaining / DISTRICT_CHUNKS, minActivePerChunk);
-        return new CivillisStructureTracker.ActiveStructure(rootKey, faction, perChunkScore);
+        return new CivillisStructureTracker.ActiveStructure(rootKey, faction, perChunkScore, defaultBase);
     }
 
     @Nullable

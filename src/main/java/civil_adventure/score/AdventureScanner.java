@@ -15,11 +15,34 @@ import net.minecraft.world.level.chunk.LevelChunkSection;
  * 多派系高性能区块扫描器。
  * 1. 采用 LevelChunkSection.maybeHas 调色板快筛，同时覆盖派系自定义方块与全局 adventure_blocks 方块（修复 SCAN-01）。
  * 2. 动态读取全高度 Section。
- * 3. 整合文礼文明分（civil:civilization）。
+ * 3. 整合文礼真实文明分（通过 BYPASS_CIVIL_OVERRIDE 绕过冒险区覆写，支持文明分反推敌对区域）。
  */
 public final class AdventureScanner {
 
+    /**
+     * 线程本地放行标记：当内部扫描器或聚类器读取文礼真实文明分时置为 true，
+     * 避免被 CivilizationScoreMixin 覆写为 0.0 导致文明永远无法顶回已形成的冒险区。
+     */
+    public static final ThreadLocal<Boolean> BYPASS_CIVIL_OVERRIDE =
+            ThreadLocal.withInitial(() -> Boolean.FALSE);
+
     private AdventureScanner() {}
+
+    /**
+     * 读取指定坐标的文礼真实底层文明分（绕过本模组的冒险区归零拦截）。
+     */
+    public static double getRealCivilizationScore(ServerLevel level, BlockPos pos) {
+        var civ = CivilServices.getCivilizationService();
+        if (civ == null) return 0.0;
+        BYPASS_CIVIL_OVERRIDE.set(Boolean.TRUE);
+        try {
+            return Math.max(0.0, civ.getScoreAt(level, pos));
+        } catch (Exception ignored) {
+            return 0.0;
+        } finally {
+            BYPASS_CIVIL_OVERRIDE.set(Boolean.FALSE);
+        }
+    }
 
     /**
      * 扫描指定区块，返回各派系分值数组（下标对应 FactionDefinition.index()）。
@@ -32,16 +55,11 @@ public final class AdventureScanner {
         int count = FactionRegistry.getFactionCount();
         float[] scores = new float[count];
 
-        // 1. 获取文礼文明分 (Index 0)
-        var civ = CivilServices.getCivilizationService();
-        if (civ != null) {
-            BlockPos centerPos = new BlockPos((cx << 4) + 8, 64, (cz << 4) + 8);
-            try {
-                double cScore = civ.getScoreAt(level, centerPos);
-                if (cScore >= 0.5) {
-                    scores[0] = (float) cScore;
-                }
-            } catch (Exception ignored) {}
+        // 1. 获取文礼真实文明分 (Index 0)，支持玩家通过提升文明度顶回敌对冒险区
+        BlockPos centerPos = new BlockPos((cx << 4) + 8, 64, (cz << 4) + 8);
+        double cScore = getRealCivilizationScore(level, centerPos);
+        if (cScore >= 0.5) {
+            scores[0] = (float) cScore;
         }
 
         // 2. 扫描方块危险分（[修复 SCAN-01] 同时检查派系方块与全局 AdventureBlockLoader 权重）

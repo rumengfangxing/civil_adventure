@@ -32,7 +32,11 @@ public final class CivillisStructureTracker {
     /** 结构冒险区默认初始基础分 */
     public static final double DEFAULT_STRUCTURE_BASE_SCORE = 500.0;
 
-    public record ActiveStructure(long rootKey, FactionDefinition faction, double remainingScore) {}
+    public record ActiveStructure(long rootKey, FactionDefinition faction, double remainingScore, double initialBaseScore) {
+        public ActiveStructure(long rootKey, FactionDefinition faction, double remainingScore) {
+            this(rootKey, faction, remainingScore, faction != null ? faction.structureBaseScore() : DEFAULT_STRUCTURE_BASE_SCORE);
+        }
+    }
 
 
     private CivillisStructureTracker() {}
@@ -88,7 +92,8 @@ public final class CivillisStructureTracker {
                     continue;
                 }
 
-                double defaultBase = faction.structureBaseScore();
+                ResourceLocation structureId = level.registryAccess().registryOrThrow(Registries.STRUCTURE).getKey(start.getStructure());
+                double defaultBase = faction.getStructureBaseScore(structureId);
                 double remaining = getRemainingScore(level, rootKey, defaultBase);
                 if (remaining > 0.0) {
                     // 计算结构所覆盖的区块总数，分摊基础分；同时为未肃清的活跃结构设置单区块保底分，防止超大占地结构被稀释后低于 ZONE_THRESHOLD 而被文礼误判为文明区
@@ -99,7 +104,7 @@ public final class CivillisStructureTracker {
                     int chunkCount = Math.max(1, (maxXChunk - minXChunk + 1) * (maxZChunk - minZChunk + 1));
                     double minActivePerChunk = Math.min(remaining, Math.max(4.0, faction.minDominanceScore()));
                     double perChunkScore = Math.max(remaining / chunkCount, minActivePerChunk);
-                    result.add(new ActiveStructure(rootKey, faction, perChunkScore));
+                    result.add(new ActiveStructure(rootKey, faction, perChunkScore, defaultBase));
                 }
             }
         }
@@ -124,7 +129,7 @@ public final class CivillisStructureTracker {
                 if (remaining > 0.0) {
                     int r = rec.radiusChunks();
                     int totalChunks = countCircularChunks(r);
-                    result.add(new ActiveStructure(customRootKey, fac, remaining / totalChunks));
+                    result.add(new ActiveStructure(customRootKey, fac, remaining / totalChunks, rec.baseScore()));
                 }
             }
         } catch (Exception ignored) {}

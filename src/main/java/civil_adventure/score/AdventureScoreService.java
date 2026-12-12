@@ -493,14 +493,9 @@ public class AdventureScoreService {
                         continue;
                     }
                     if (candRaw == null) {
-                        var civ = civil.CivilServices.getCivilizationService();
-                        if (civ != null) {
-                            try {
-                                BlockPos candCenter = new BlockPos((ncx << 4) + 8, 64, (ncz << 4) + 8);
-                                if (civ.getScoreAt(level, candCenter) >= 0.5) {
-                                    continue;
-                                }
-                            } catch (Exception ignored) {}
+                        BlockPos candCenter = new BlockPos((ncx << 4) + 8, 64, (ncz << 4) + 8);
+                        if (AdventureScanner.getRealCivilizationScore(level, candCenter) >= 0.5) {
+                            continue;
                         }
                     }
 
@@ -559,7 +554,7 @@ public class AdventureScoreService {
         }
 
         getClusterManager(dim).rebuildClusters(level, effectiveMap);
-        getNodeManager(dim).syncClusters(getClusterManager(dim).getAllClusters());
+        getNodeManager(dim).syncClusters(level, getClusterManager(dim).getAllClusters());
         syncToPlayers(level);
     }
 
@@ -616,11 +611,11 @@ public class AdventureScoreService {
                     if (as.faction().isCivilization() || ignoredSet.contains(as.faction().id().toString())) continue;
                     if (!processedStructures.add(as.rootKey())) continue;
 
-                    double structTotal = CivillisStructureTracker.getRemainingScore(level, as.rootKey(), as.faction().structureBaseScore());
+                    double structTotal = CivillisStructureTracker.getRemainingScore(level, as.rootKey(), as.initialBaseScore());
                     if (structTotal > 0.0) {
                         double reduction = (structTotal * percent + fixed) * focusMultiplier;
                         double actualReduction = Math.min(reduction, structTotal);
-                        CivillisStructureTracker.reduceStructureScore(level, as.rootKey(), reduction, as.faction().structureBaseScore());
+                        CivillisStructureTracker.reduceStructureScore(level, as.rootKey(), reduction, as.initialBaseScore());
                         anyStructureReduced = true;
                         actualTotalDeducted += actualReduction;
                         CivilAdventureMod.LOGGER.debug("[civil_adventure][Step 7/Suppression] 压制核心削减结构基础分: 结构根 {} | 削减量: {} | 归属派系: {}",

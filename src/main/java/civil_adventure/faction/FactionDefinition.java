@@ -17,7 +17,7 @@ import java.util.*;
  * 遵循 2.0-FINAL 架构规范：
  * - 紧凑 byte 索引
  * - 独立危险方块列表与权重
- * - 关联冒险区结构 (Structures) 与初始基础分 (默认 500.0)
+ * - 关联冒险区结构 (Structures)、按结构独立初始分 (structure_scores) 与默认兜底分
  * - 是 / 非 (is / not) Tags
  * - 实体白名单 (tags + entity types)
  * - 优势增益属性与药水效果
@@ -41,6 +41,7 @@ public final class FactionDefinition {
     private final List<TagKey<Block>> blockTags;
     private final Set<ResourceLocation> structureIds;
     private final Set<TagKey<Structure>> structureTags;
+    private final Map<ResourceLocation, Double> structureScores;
     private final double structureBaseScore;
     private final List<EntityConfig.AttrMod> attributeModifiers;
     private final List<EntityConfig.EffectDef> potionEffects;
@@ -69,7 +70,7 @@ public final class FactionDefinition {
     ) {
         this(id, index, nameTranslationKey, colorRgb, minDominanceScore, isTag, notTag,
                 entityWhitelistTags, entityWhitelistTypes, blockWeights, blockTags,
-                structureIds, structureTags, structureBaseScore, attributeModifiers, potionEffects,
+                structureIds, structureTags, Map.of(), structureBaseScore, attributeModifiers, potionEffects,
                 null, null, null);
     }
 
@@ -94,6 +95,34 @@ public final class FactionDefinition {
             String dominanceSlogan,
             String dominanceSound
     ) {
+        this(id, index, nameTranslationKey, colorRgb, minDominanceScore, isTag, notTag,
+                entityWhitelistTags, entityWhitelistTypes, blockWeights, blockTags,
+                structureIds, structureTags, Map.of(), structureBaseScore, attributeModifiers, potionEffects,
+                dominanceTitle, dominanceSlogan, dominanceSound);
+    }
+
+    public FactionDefinition(
+            ResourceLocation id,
+            byte index,
+            String nameTranslationKey,
+            int colorRgb,
+            double minDominanceScore,
+            String isTag,
+            String notTag,
+            Set<TagKey<EntityType<?>>> entityWhitelistTags,
+            Set<EntityType<?>> entityWhitelistTypes,
+            Map<Block, Double> blockWeights,
+            List<TagKey<Block>> blockTags,
+            Set<ResourceLocation> structureIds,
+            Set<TagKey<Structure>> structureTags,
+            Map<ResourceLocation, Double> structureScores,
+            double structureBaseScore,
+            List<EntityConfig.AttrMod> attributeModifiers,
+            List<EntityConfig.EffectDef> potionEffects,
+            String dominanceTitle,
+            String dominanceSlogan,
+            String dominanceSound
+    ) {
         this.id = id;
         this.index = index;
         this.nameTranslationKey = nameTranslationKey;
@@ -107,6 +136,7 @@ public final class FactionDefinition {
         this.blockTags = blockTags != null ? List.copyOf(blockTags) : List.of();
         this.structureIds = structureIds != null ? Set.copyOf(structureIds) : Set.of();
         this.structureTags = structureTags != null ? Set.copyOf(structureTags) : Set.of();
+        this.structureScores = structureScores != null ? Map.copyOf(structureScores) : Map.of();
         this.structureBaseScore = structureBaseScore > 0.0 ? structureBaseScore : 500.0;
         this.attributeModifiers = attributeModifiers != null ? List.copyOf(attributeModifiers) : List.of();
         this.potionEffects = potionEffects != null ? List.copyOf(potionEffects) : List.of();
@@ -126,7 +156,21 @@ public final class FactionDefinition {
     public List<EntityConfig.EffectDef> potionEffects() { return potionEffects; }
     public Set<ResourceLocation> structureIds() { return structureIds; }
     public Set<TagKey<Structure>> structureTags() { return structureTags; }
+    public Map<ResourceLocation, Double> structureScores() { return structureScores; }
     public double structureBaseScore() { return structureBaseScore; }
+
+    /**
+     * 获取指定结构的初始基础分：优先读取数据包 structure_scores 中的专属配置，未配置时回退到派系默认 structureBaseScore。
+     */
+    public double getStructureBaseScore(ResourceLocation structureId) {
+        if (structureId != null) {
+            Double custom = structureScores.get(structureId);
+            if (custom != null && custom > 0.0) {
+                return custom;
+            }
+        }
+        return structureBaseScore;
+    }
 
     public boolean hasCustomTitle() {
         return dominanceTitle != null && !dominanceTitle.isEmpty();

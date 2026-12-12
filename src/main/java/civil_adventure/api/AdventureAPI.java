@@ -109,6 +109,16 @@ public final class AdventureAPI {
         return civil_adventure.siege.CustomTerritoryStorage.get(level).getAll();
     }
 
+    /** 获取当前维度所有已确立的持久化敌对城镇（含自然结构、生态演化与自定义据点） */
+    public static Collection<civil_adventure.siege.HostileTownRecord> getHostileTowns(ServerLevel level) {
+        return civil_adventure.siege.HostileTownStorage.get(level).getActiveTowns();
+    }
+
+    /** 查询指定坐标附近（96 格内）归属的已确立敌对城镇 */
+    public static civil_adventure.siege.HostileTownRecord getHostileTownAt(ServerLevel level, BlockPos pos) {
+        return civil_adventure.siege.HostileTownStorage.get(level).findNearest(null, pos, 96.0);
+    }
+
     // ===================================================================
     //  向后兼容接口 (Backward Compatibility)
     // ===================================================================

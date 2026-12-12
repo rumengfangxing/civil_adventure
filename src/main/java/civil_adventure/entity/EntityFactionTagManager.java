@@ -5,6 +5,7 @@ import civil_adventure.cluster.MacroCluster;
 import civil_adventure.data.AdventureEntityLoader;
 import civil_adventure.data.EntityConfig;
 import civil_adventure.faction.FactionDefinition;
+import civil_adventure.faction.FactionRegistry;
 import civil_adventure.faction.event.EntityFactionTagEvent;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -28,7 +29,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * 1. 领地内：派系白名单生物打上 [是] Tag，非白名单生物打上 [非] Tag（含文明派系）。
  * 2. 动态移除施加延时防抖（Debounce Hysteresis），防止生物在领地边缘走动时造成高频增删 Tag 闪烁。
  * 3. 租约到期后安全剥离 Tag 与暂态属性加成，杜绝脏数据。
- * 4. 10 tick 步进节流，常驻生物药水效果自动续期，血量上限修饰符等比例抬升当前生命值。
+ * 4. 针对重登/重进存档/跨维度导致的持久化幽灵 Tag（如 civil_adventure:not_fungal 残留），
+ *    在玩家登录与无租约 Tick 扫描时自动清扫孤儿派系标签。
  */
 public class EntityFactionTagManager {
 
@@ -67,7 +69,7 @@ public class EntityFactionTagManager {
         if (level.getGameTime() % 10 != 0) return;
         long currentTick = level.getGameTime();
 
-        // 1. 扫描当前维度所有存活生物，更新或新建领地 Tag
+        // 1. 扫描当前维度所有存活生物，更新或新建领地 Tag，并清扫无租约孤儿标签
         for (Entity entity : level.getAllEntities()) {
             if (!(entity instanceof LivingEntity living)) continue;
             if (!living.isAlive()) continue;
@@ -79,12 +81,67 @@ public class EntityFactionTagManager {
                 FactionDefinition dominant = cluster.getDominantFaction();
                 if (dominant != null) {
                     processEntityInDominantCluster(living, dominant, currentTick);
+                    continue;
                 }
+            }
+
+            // 不在任何显性统治领地内，且无活跃防抖租约：若仍残留任意派系 NBT 标签则立即清扫
+            if (!activeLeases.containsKey(living.getUUID()) && !living.getTags().isEmpty()) {
+                scrubOrphanedFactionTags(living, null);
             }
         }
 
         // 2. 检查离开领地的租约，执行防抖延时过期剥离
         cleanupExpiredLeases(level, currentTick);
+    }
+
+    /**
+     * 玩家登录或切换维度后立即对账：清扫存档中可能残留的旧派系标签（如上次在感染区下线残留的 not_fungal）。
+     */
+    public void reconcileOnLogin(LivingEntity entity, ServerLevel level) {
+        if (entity == null || level == null) return;
+        var scoreService = CivilAdventureMod.getScoreService();
+        if (scoreService == null) {
+            scrubOrphanedFactionTags(entity, null);
+            return;
+        }
+        MacroCluster cluster = scoreService.getClusterAt(level, entity.blockPosition());
+        if (cluster != null && cluster.hasDominance() && cluster.getDominantFaction() != null) {
+            processEntityInDominantCluster(entity, cluster.getDominantFaction(), level.getGameTime());
+        } else {
+            activeLeases.remove(entity.getUUID());
+            scrubOrphanedFactionTags(entity, null);
+        }
+    }
+
+    /**
+     * 清扫实体身上残留的、不属于预期标签的所有已注册派系 isTag / notTag。
+     */
+    private void scrubOrphanedFactionTags(LivingEntity entity, String keepTag) {
+        Set<String> tags = entity.getTags();
+        if (tags.isEmpty()) return;
+
+        List<String> toRemove = null;
+        for (FactionDefinition faction : FactionRegistry.getAllFactions()) {
+            String isTag = faction.isTag();
+            if (isTag != null && !isTag.isEmpty() && !isTag.equals(keepTag) && tags.contains(isTag)) {
+                if (toRemove == null) toRemove = new ArrayList<>(2);
+                toRemove.add(isTag);
+            }
+            String notTag = faction.notTag();
+            if (notTag != null && !notTag.isEmpty() && !notTag.equals(keepTag) && tags.contains(notTag)) {
+                if (toRemove == null) toRemove = new ArrayList<>(2);
+                toRemove.add(notTag);
+            }
+        }
+
+        if (toRemove != null) {
+            for (String stale : toRemove) {
+                entity.removeTag(stale);
+                CivilAdventureMod.LOGGER.debug("[civil_adventure][Step 6/EntityTag] 清扫实体 {} 残留的孤儿派系标签: [{}]",
+                        entity.getName().getString(), stale);
+            }
+        }
     }
 
     private void processEntityInDominantCluster(LivingEntity entity, FactionDefinition dominant, long currentTick) {
@@ -95,7 +152,8 @@ public class EntityFactionTagManager {
         Lease lease = activeLeases.get(uuid);
 
         if (lease == null) {
-            // 新进入领地：直接附加 Tag 并记录租约
+            // 新进入领地：先清扫可能残留的其他派系孤儿 Tag，再附加新 Tag 并记录租约
+            scrubOrphanedFactionTags(entity, targetTag);
             entity.addTag(targetTag);
             Lease newLease = new Lease(entity, dominant, targetTag, whitelisted, currentTick);
 
@@ -116,7 +174,8 @@ public class EntityFactionTagManager {
                 removeDominantBuffs(entity, lease);
                 MinecraftForge.EVENT_BUS.post(new EntityFactionTagEvent.Removed(entity, lease.faction, List.of(lease.attachedTag)));
 
-                // 赋予新 Tag
+                // 清扫其他可能残留的标签并赋予新 Tag
+                scrubOrphanedFactionTags(entity, targetTag);
                 entity.addTag(targetTag);
                 lease.faction = dominant;
                 lease.attachedTag = targetTag;
