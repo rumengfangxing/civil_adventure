@@ -7,9 +7,13 @@
   "civil_adventure.faction.adventure.name": "灾厄派系",
   "civil_adventure.faction.illager.name": "灾厄诡厄派系",
   "civil_adventure.faction.fungal.name": "感染派系",
-  "block.civil_adventure.town_hall_monolith": "市政方碑",
-  "gui.civil_adventure.town_hall.title": "市政方碑 - 城镇中心",
-  "gui.civil_adventure.federation.title": "联邦总署",
-  "entity.civil_adventure.traveler": "远方旅客",
-  "item.civil_adventure.traveler_token": "旅客欢呼信物"
+  "civil_adventure.map.unknown_danger": "未知危险区",
+  "civil_adventure.map.unscouted_danger": "未勘探危险区 · %s 区块",
+  "civil_adventure.map.suppressor_hint": "使用【压制核心】可逐块肃清",
+  "civil_adventure.hud.dominance.collapsed.title": "势力瓦解 · 重归荒野",
+  "civil_adventure.hud.dominance.collapsed.subtitle": "该区域的所有势力已被彻底肃清",
+  "civil_adventure.hud.dominance.established.title": "势力确立 · %s",
+  "civil_adventure.hud.dominance.established.subtitle": "【%s】已在此区域确立优势统治",
+  "civil_adventure.hud.dominance.shifted.title": "地缘更迭 · %s",
+  "civil_adventure.hud.dominance.shifted.subtitle": "势力更迭：该区域已落入【%s】控制之下"
 }

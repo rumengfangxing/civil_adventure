@@ -17,8 +17,8 @@ import java.util.List;
 /**
  * Xaero 大地图战术覆层渲染器：
  * - 常驻：贴合真实区块外围的 L 形微弱战术角标 + 固定尺寸派系警示菱形图钉（放大时附带 1.0x 原生清晰派系短标签）
- * - 交互：鼠标悬停在危险区区块或图钉上时，按需展开深色细边框战术详情浮窗
- * 彻底告别遮挡地形、拉伸锯齿的巨型 "DANGER!" 弹窗。
+ * - 交互：鼠标悬停在危险区区块或图钉上时，按需展开深色细边框战术详情浮窗（图钉直接命中优先于区块命中）
+ * [修复 MAP-01] 文案全面走 Component.translatable 本地化。
  */
 public final class AdaptiveMapOverlayRenderer {
 
@@ -52,8 +52,9 @@ public final class AdaptiveMapOverlayRenderer {
         long hoverChunkKey = ChunkCoordPacker.pack(hoverCx, hoverCz);
 
         ClientClusterCache.ZoneCluster hoveredCluster = null;
+        boolean hoveredByPin = false;
         int hoveredColorRgb = 0xF08252;
-        String hoveredFactionName = "危险冒险区";
+        String hoveredFactionName = Component.translatable("civil_adventure.map.unknown_danger").getString();
 
         List<float[]> renderedPins = new ArrayList<>();
 
@@ -84,10 +85,14 @@ public final class AdaptiveMapOverlayRenderer {
             int factionRgb = resolveFactionColor(faction, profile);
             String factionName = resolveFactionName(faction);
 
-            boolean isHovered = cluster.chunkKeys.contains(hoverChunkKey)
-                    || (Math.abs(mouseX - pinX) <= 9.0f && Math.abs(mouseY - pinY) <= 9.0f);
-            if (isHovered && hoveredCluster == null) {
+            boolean pinHit = Math.abs(mouseX - pinX) <= 9.0f && Math.abs(mouseY - pinY) <= 9.0f;
+            boolean areaHit = cluster.chunkKeys.contains(hoverChunkKey);
+            boolean isHovered = pinHit || areaHit;
+
+            // 图钉直接命中优先于区块面积命中
+            if (pinHit || (areaHit && !hoveredByPin && hoveredCluster == null)) {
                 hoveredCluster = cluster;
+                hoveredByPin = pinHit;
                 hoveredColorRgb = factionRgb;
                 hoveredFactionName = factionName;
             }
@@ -149,23 +154,19 @@ public final class AdaptiveMapOverlayRenderer {
 
     private static String resolveFactionName(AdventureClusterSyncPayload.FactionInfo faction) {
         if (faction == null || faction.nameKey() == null || faction.nameKey().isEmpty()) {
-            return "未知危险区";
+            return Component.translatable("civil_adventure.map.unknown_danger").getString();
         }
         return Component.translatable(faction.nameKey()).getString();
     }
 
     private static void drawCornerBrackets(GuiGraphics g, int x1, int y1, int x2, int y2, int arm, int color) {
         if (x2 - x1 < arm * 2 || y2 - y1 < arm * 2) return;
-        // 左上
         g.fill(x1, y1, x1 + arm, y1 + 1, color);
         g.fill(x1, y1, x1 + 1, y1 + arm, color);
-        // 右上
         g.fill(x2 - arm, y1, x2, y1 + 1, color);
         g.fill(x2 - 1, y1, x2, y1 + arm, color);
-        // 左下
         g.fill(x1, y2 - 1, x1 + arm, y2, color);
         g.fill(x1, y2 - arm, x1 + 1, y2, color);
-        // 右下
         g.fill(x2 - arm, y2 - 1, x2, y2, color);
         g.fill(x2 - 1, y2 - arm, x2, y2, color);
     }
@@ -175,18 +176,15 @@ public final class AdaptiveMapOverlayRenderer {
         int border = (hovered ? 0xFF000000 : ((int) (0xBB + pulse * 0x35) << 24)) | rgb;
         int core = hovered ? 0xFFFFFFFF : ((0xD0 << 24) | rgb);
 
-        // 菱形暗底 (半径 5px)
         for (int dy = -5; dy <= 5; dy++) {
             int span = 5 - Math.abs(dy);
             g.fill(cx - span, cy + dy, cx + span + 1, cy + dy + 1, bg);
         }
-        // 菱形外框轮廓 (半径 4px)
         for (int dy = -4; dy <= 4; dy++) {
             int span = 4 - Math.abs(dy);
             g.fill(cx - span, cy + dy, cx - span + 1, cy + dy + 1, border);
             g.fill(cx + span, cy + dy, cx + span + 1, cy + dy + 1, border);
         }
-        // 中心 3x3 十字微光点
         g.fill(cx - 1, cy, cx + 2, cy + 1, core);
         g.fill(cx, cy - 1, cx + 1, cy + 2, core);
     }
@@ -204,7 +202,6 @@ public final class AdaptiveMapOverlayRenderer {
         g.fill(x1, y1, x2, y2, bg);
         g.fill(x1, y1, x2, y1 + 1, border);
         g.fill(x1, y2 - 1, x2, y2, border);
-        // 左侧 2px 派系主题竖条
         g.fill(x1, y1, x1 + 2, y2, 0xFF000000 | rgb);
 
         g.drawString(font, text, x1 + 6, y1 + 2, hovered ? 0xFFFFFFFF : 0xFFE0D8D0, true);
@@ -215,8 +212,8 @@ public final class AdaptiveMapOverlayRenderer {
                                              ClientClusterCache.ZoneCluster cluster, String factionName, int rgb) {
         int chunkCount = cluster.chunkKeys != null ? cluster.chunkKeys.size() : 1;
         String line1 = factionName;
-        String line2 = "未勘探危险区 · " + chunkCount + " 区块";
-        String line3 = "使用【压制核心】可逐块肃清";
+        String line2 = Component.translatable("civil_adventure.map.unscouted_danger", chunkCount).getString();
+        String line3 = Component.translatable("civil_adventure.map.suppressor_hint").getString();
 
         int maxW = Math.max(font.width(line1), Math.max(font.width(line2), font.width(line3)));
         int cardW = maxW + 16;
@@ -232,7 +229,6 @@ public final class AdaptiveMapOverlayRenderer {
         g.pose().pushPose();
         g.pose().translate(0.0F, 0.0F, 300.0F);
 
-        // 深色底板 + 细边框 + 左侧 2px 派系色条
         g.fill(x, y, x + cardW, y + cardH, 0xEC141210);
         g.fill(x, y, x + cardW, y + 1, 0xFF3E3833);
         g.fill(x, y + cardH - 1, x + cardW, y + cardH, 0xFF3E3833);

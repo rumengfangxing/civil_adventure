@@ -7,9 +7,13 @@
   "civil_adventure.faction.adventure.name": "Illager Faction",
   "civil_adventure.faction.illager.name": "Illager & Dark Cult",
   "civil_adventure.faction.fungal.name": "Fungal Infection Faction",
-  "block.civil_adventure.town_hall_monolith": "Town Hall Monolith",
-  "gui.civil_adventure.town_hall.title": "Town Hall Monolith",
-  "gui.civil_adventure.federation.title": "Federation Hall",
-  "entity.civil_adventure.traveler": "Traveler",
-  "item.civil_adventure.traveler_token": "Traveler's Token of Acclaim"
+  "civil_adventure.map.unknown_danger": "Unknown Danger Zone",
+  "civil_adventure.map.unscouted_danger": "Unscouted Danger · %s chunks",
+  "civil_adventure.map.suppressor_hint": "Use [Adventure Suppressor] to cleanse",
+  "civil_adventure.hud.dominance.collapsed.title": "Dominance Collapsed",
+  "civil_adventure.hud.dominance.collapsed.subtitle": "All hostile forces in this area have been cleansed",
+  "civil_adventure.hud.dominance.established.title": "Dominance Established · %s",
+  "civil_adventure.hud.dominance.established.subtitle": "[%s] has established dominance over this area",
+  "civil_adventure.hud.dominance.shifted.title": "Territory Shifted · %s",
+  "civil_adventure.hud.dominance.shifted.subtitle": "This area has fallen under the control of [%s]"
 }

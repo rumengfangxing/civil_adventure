@@ -3,24 +3,19 @@ package civil_adventure.score;
 import civil_adventure.CivilAdventureMod;
 import civil_adventure.faction.FactionDefinition;
 import civil_adventure.faction.FactionRegistry;
-import civil_adventure.override.CivillisStructureTracker;
 import civil.CivilServices;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.LevelChunkSection;
-
-import java.util.List;
 
 /**
  * 多派系高性能区块扫描器。
- * 1. 采用 LevelChunkSection.maybeHas(FactionRegistry::isAnyFactionBlock) 调色板快筛，
- *    无任何派系方块的 Section 纳秒级跳过。
- * 2. 动态读取 level.getMinSection() ~ level.getMaxSection() 全高度（-64~320）。
- * 3. 整合派系冒险区结构基础分（可被削减肃清，精准归属对应派系）。
- * 4. 整合文礼文明分（civil:civilization）。
+ * 1. 采用 LevelChunkSection.maybeHas 调色板快筛，同时覆盖派系自定义方块与全局 adventure_blocks 方块（修复 SCAN-01）。
+ * 2. 动态读取全高度 Section。
+ * 3. 整合文礼文明分（civil:civilization）。
  */
 public final class AdventureScanner {
 
@@ -33,7 +28,7 @@ public final class AdventureScanner {
         return scanChunkFactions(level, null, cx, cz);
     }
 
-    public static float[] scanChunkFactions(ServerLevel level, net.minecraft.world.level.chunk.ChunkAccess chunkAccess, int cx, int cz) {
+    public static float[] scanChunkFactions(ServerLevel level, ChunkAccess chunkAccess, int cx, int cz) {
         int count = FactionRegistry.getFactionCount();
         float[] scores = new float[count];
 
@@ -49,13 +44,15 @@ public final class AdventureScanner {
             } catch (Exception ignored) {}
         }
 
-        // 2. 扫描方块危险分（若无任何派系注册了方块，直接返回）
-        if (!FactionRegistry.hasCustomBlocks()) {
+        // 2. 扫描方块危险分（[修复 SCAN-01] 同时检查派系方块与全局 AdventureBlockLoader 权重）
+        boolean hasFactionBlocks = FactionRegistry.hasCustomBlocks();
+        boolean hasGlobalBlocks = AdventureBlockLoader.hasAnyWeights();
+        if (!hasFactionBlocks && !hasGlobalBlocks) {
             logNonZeroScores(cx, cz, scores);
             return scores;
         }
 
-        net.minecraft.world.level.chunk.ChunkAccess targetChunk = chunkAccess;
+        ChunkAccess targetChunk = chunkAccess;
         if (targetChunk == null) {
             targetChunk = level.getChunkSource().getChunkNow(cx, cz);
         }
@@ -70,13 +67,19 @@ public final class AdventureScanner {
             return scores;
         }
 
+        int defaultAdventureIdx = FactionRegistry.DEFAULT_ADVENTURE != null
+                ? FactionRegistry.DEFAULT_ADVENTURE.index()
+                : -1;
+
         for (LevelChunkSection section : sections) {
             if (section == null || section.hasOnlyAir()) {
                 continue;
             }
 
-            // 调色板预过滤：若本 Section 调色板不含任何派系的方块，直接纳秒跳过
-            if (!section.maybeHas(FactionRegistry::isAnyFactionBlock)) {
+            // 调色板预过滤：无任何派系方块或全局冒险方块的 Section 纳秒级跳过
+            if (!section.maybeHas(state ->
+                    (hasFactionBlocks && FactionRegistry.isAnyFactionBlock(state)) ||
+                    (hasGlobalBlocks && AdventureBlockLoader.hasWeight(state)))) {
                 continue;
             }
 
@@ -87,10 +90,22 @@ public final class AdventureScanner {
                         if (state.isAir()) continue;
                         Block block = state.getBlock();
 
-                        for (FactionDefinition faction : FactionRegistry.getAllFactions()) {
-                            double w = faction.getBlockWeight(block);
-                            if (w > 0.0) {
-                                scores[faction.index()] += (float) w;
+                        boolean matchedFaction = false;
+                        if (hasFactionBlocks) {
+                            for (FactionDefinition faction : FactionRegistry.getAllFactions()) {
+                                double w = faction.getBlockWeight(block);
+                                if (w > 0.0) {
+                                    scores[faction.index()] += (float) w;
+                                    matchedFaction = true;
+                                }
+                            }
+                        }
+
+                        // 若方块未在特定派系中配置，回退读取全局 adventure_blocks 权重并归入默认敌对派系
+                        if (!matchedFaction && hasGlobalBlocks && defaultAdventureIdx > 0 && defaultAdventureIdx < scores.length) {
+                            double gw = AdventureBlockLoader.getWeight(block);
+                            if (gw > 0.0) {
+                                scores[defaultAdventureIdx] += (float) gw;
                             }
                         }
                     }
@@ -103,7 +118,7 @@ public final class AdventureScanner {
     }
 
     /**
-     * 判断区块是否存在非文明的敌对危险分（方块危险分或未肃清结构基础分）。
+     * 判断区块是否存在非文明的敌对危险分。
      * 只有危险分 ≥ 0.5 时才认定为威胁区块，杜绝微小浮点误差形成泛滥导线。
      */
     public static boolean hasDangerScore(float[] scores) {

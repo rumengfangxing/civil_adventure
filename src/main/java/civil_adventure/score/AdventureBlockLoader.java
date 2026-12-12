@@ -1,7 +1,6 @@
 package civil_adventure.score;
 
 import civil_adventure.CivilAdventureMod;
-import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -10,6 +9,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.Resource;
 import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.BlockState;
 
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -73,6 +73,10 @@ public final class AdventureBlockLoader {
         CivilAdventureMod.LOGGER.info("加载了 {} 个冒险区方块权重", accumulated.size());
     }
 
+    public static boolean hasAnyWeights() {
+        return !globalWeights.isEmpty();
+    }
+
     public static double getWeight(Block block) {
         return globalWeights.getOrDefault(block, 0.0);
     }
@@ -81,7 +85,7 @@ public final class AdventureBlockLoader {
         return globalWeights.containsKey(block);
     }
 
-    public static boolean hasWeight(net.minecraft.world.level.block.state.BlockState state) {
+    public static boolean hasWeight(BlockState state) {
         return state != null && globalWeights.containsKey(state.getBlock());
     }
 }
