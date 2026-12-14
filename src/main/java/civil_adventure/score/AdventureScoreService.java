@@ -629,6 +629,10 @@ public class AdventureScoreService {
                 if (raw == null) continue;
 
                 float[] alreadySupp = suppMap.computeIfAbsent(key, k -> new float[raw.length]);
+                if (alreadySupp.length < raw.length) {
+                    alreadySupp = Arrays.copyOf(alreadySupp, raw.length);
+                    suppMap.put(key, alreadySupp);
+                }
                 float[] addedThisChunk = new float[raw.length];
                 boolean hasAdded = false;
 

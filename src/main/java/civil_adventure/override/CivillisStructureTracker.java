@@ -32,9 +32,12 @@ public final class CivillisStructureTracker {
     /** 结构冒险区默认初始基础分 */
     public static final double DEFAULT_STRUCTURE_BASE_SCORE = 500.0;
 
-    public record ActiveStructure(long rootKey, FactionDefinition faction, double remainingScore, double initialBaseScore) {
+    public record ActiveStructure(long rootKey, FactionDefinition faction, double remainingScore, double initialBaseScore, boolean isNatural) {
         public ActiveStructure(long rootKey, FactionDefinition faction, double remainingScore) {
-            this(rootKey, faction, remainingScore, faction != null ? faction.structureBaseScore() : DEFAULT_STRUCTURE_BASE_SCORE);
+            this(rootKey, faction, remainingScore, faction != null ? faction.structureBaseScore() : DEFAULT_STRUCTURE_BASE_SCORE, false);
+        }
+        public ActiveStructure(long rootKey, FactionDefinition faction, double remainingScore, double initialBaseScore) {
+            this(rootKey, faction, remainingScore, initialBaseScore, false);
         }
     }
 
@@ -55,12 +58,15 @@ public final class CivillisStructureTracker {
         var holderOpt = registry.getHolder(ResourceKey.create(Registries.STRUCTURE, structureId));
         Holder<Structure> holder = holderOpt.orElse(null);
 
-        // 优先遍历所有非文明派系定义 (包含默认灾厄派系 DEFAULT_ADVENTURE)
+        // 优先匹配数据包自定义派系 (index >= 2)，再回退默认灾厄派系 DEFAULT_ADVENTURE
         for (FactionDefinition faction : FactionRegistry.getAllFactions()) {
-            if (faction.isCivilization()) continue; // 文明区不作为敌对冒险结构
+            if (faction.isCivilization() || faction.index() <= 1) continue;
             if (faction.matchesStructure(structureId, holder)) {
                 return faction;
             }
+        }
+        if (FactionRegistry.DEFAULT_ADVENTURE.matchesStructure(structureId, holder)) {
+            return FactionRegistry.DEFAULT_ADVENTURE;
         }
 
         return null;
@@ -104,7 +110,7 @@ public final class CivillisStructureTracker {
                     int chunkCount = Math.max(1, (maxXChunk - minXChunk + 1) * (maxZChunk - minZChunk + 1));
                     double minActivePerChunk = Math.min(remaining, Math.max(4.0, faction.minDominanceScore()));
                     double perChunkScore = Math.max(remaining / chunkCount, minActivePerChunk);
-                    result.add(new ActiveStructure(rootKey, faction, perChunkScore, defaultBase));
+                    result.add(new ActiveStructure(rootKey, faction, perChunkScore, defaultBase, true));
                 }
             }
         }

@@ -220,6 +220,8 @@ public class CivilAdventureMod {
                 ctx.get().enqueueWork(() -> {
                     ServerPlayer sender = ctx.get().getSender();
                     if (sender == null || !(sender.level() instanceof ServerLevel serverLevel)) return;
+                    if (sender.blockPosition().distSqr(pkt.terminalPos()) > 100.0) return;
+                    if (!(serverLevel.getBlockEntity(pkt.terminalPos()) instanceof civil_adventure.block.WorldTerminalBlockEntity)) return;
                     WorldTerminalStorage storage = WorldTerminalStorage.get(serverLevel);
                     ResourceLocation dim = serverLevel.dimension().location();
 
@@ -263,6 +265,7 @@ public class CivilAdventureMod {
         MinecraftForge.EVENT_BUS.addListener(this::onLivingDeath);
         MinecraftForge.EVENT_BUS.addListener(this::onBlockBreak);
         MinecraftForge.EVENT_BUS.addListener(this::onChunkUnload);
+        MinecraftForge.EVENT_BUS.addListener(this::onLevelUnload);
         MinecraftForge.EVENT_BUS.addListener(this::onChunkLoad);
         MinecraftForge.EVENT_BUS.addListener(this::onPlayerLogin);
         MinecraftForge.EVENT_BUS.addListener(this::onPlayerLogout);
@@ -383,6 +386,12 @@ public class CivilAdventureMod {
     private void onBlockBreak(BlockEvent.BreakEvent event) {
         if (event.getLevel() instanceof ServerLevel serverLevel) {
             HostileTownLifecycleManager.onBlockBroken(serverLevel, event.getPos());
+        }
+    }
+
+    private void onLevelUnload(net.minecraftforge.event.level.LevelEvent.Unload event) {
+        if (event.getLevel() instanceof ServerLevel serverLevel) {
+            civil_adventure.block.SuppressorRegistry.clearDimension(serverLevel);
         }
     }
 

@@ -5,6 +5,8 @@ import civil_adventure.client.ClientClusterCache;
 import civil_adventure.network.WorldTerminalActionPayload;
 import civil_adventure.terminal.WorldTerminalStorage;
 import net.minecraft.client.Minecraft;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
@@ -21,13 +23,29 @@ import java.util.List;
 public class WorldTerminalScreen extends Screen {
 
     private final ResourceLocation dimension;
+    private final BlockPos terminalPos;
     private int panelX, panelY, panelW = 340, panelH = 224;
     private int page = 0;
+    private long lastRenderedRevision = -1L;
     private static final int PER_PAGE = 4;
+    private static final int UPLOAD_CHUNK_BATCH = 200;
 
     public WorldTerminalScreen(ResourceLocation dimension) {
         super(Component.translatable("block.civil_adventure.world_terminal"));
         this.dimension = dimension;
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.hitResult instanceof BlockHitResult bhr) {
+            this.terminalPos = bhr.getBlockPos();
+        } else if (mc.player != null) {
+            this.terminalPos = mc.player.blockPosition();
+        } else {
+            this.terminalPos = BlockPos.ZERO;
+        }
+    }
+
+    public void refreshAfterSync() {
+        this.lastRenderedRevision = ClientClusterCache.getTerminalRevision(dimension);
+        rebuildWidgets();
     }
 
     @Override
@@ -40,24 +58,34 @@ public class WorldTerminalScreen extends Screen {
     private void rebuildWidgets() {
         this.clearWidgets();
 
-        // 录入本地情报
+        // 录入本地情报（按 <= 200 区块/包分批发送，规避 32KB C2S 封包上限）
         this.addRenderableWidget(Button.builder(Component.literal("§a录入本地情报"), btn -> {
             Minecraft mc = Minecraft.getInstance();
             String recorder = mc.player != null ? mc.player.getName().getString() : "Player";
             long day = mc.level != null ? (mc.level.getDayTime() / 24000L) : 0L;
             var localChunks = ClientClusterCache.exportLocalChunksForTerminal(dimension, day, recorder);
             var localTowns = ClientClusterCache.exportLocalTownsForTerminal(dimension, day, recorder);
-            CivilAdventureMod.CHANNEL.sendToServer(new WorldTerminalActionPayload(
-                    WorldTerminalActionPayload.ACTION_UPLOAD,
-                    ClientClusterCache.getTerminalRevision(dimension),
-                    localChunks,
-                    localTowns
-            ));
+            long rev = ClientClusterCache.getTerminalRevision(dimension);
+            if (localChunks.isEmpty()) {
+                CivilAdventureMod.CHANNEL.sendToServer(new WorldTerminalActionPayload(
+                        terminalPos, WorldTerminalActionPayload.ACTION_UPLOAD, rev, List.of(), localTowns
+                ));
+            } else {
+                for (int i = 0; i < localChunks.size(); i += UPLOAD_CHUNK_BATCH) {
+                    int end = Math.min(localChunks.size(), i + UPLOAD_CHUNK_BATCH);
+                    List<WorldTerminalStorage.RecordedChunkIntel> chunkBatch = localChunks.subList(i, end);
+                    List<WorldTerminalStorage.RecordedTownIntel> townBatch = (i == 0) ? localTowns : List.of();
+                    CivilAdventureMod.CHANNEL.sendToServer(new WorldTerminalActionPayload(
+                            terminalPos, WorldTerminalActionPayload.ACTION_UPLOAD, rev, chunkBatch, townBatch
+                    ));
+                }
+            }
         }).bounds(panelX + 12, panelY + panelH - 28, 96, 20).build());
 
         // 增量拉取共享情报
         this.addRenderableWidget(Button.builder(Component.literal("§b拉取共享情报"), btn -> {
             CivilAdventureMod.CHANNEL.sendToServer(new WorldTerminalActionPayload(
+                    terminalPos,
                     WorldTerminalActionPayload.ACTION_PULL,
                     ClientClusterCache.getTerminalRevision(dimension),
                     List.of(),
@@ -97,6 +125,10 @@ public class WorldTerminalScreen extends Screen {
         g.fill(panelX + panelW - 1, panelY, panelX + panelW, panelY + panelH, 0xFF283340);
 
         long rev = ClientClusterCache.getTerminalRevision(dimension);
+        if (lastRenderedRevision != rev) {
+            lastRenderedRevision = rev;
+            rebuildWidgets();
+        }
         int chunkCount = ClientClusterCache.getTerminalChunkCount(dimension);
         List<WorldTerminalStorage.RecordedTownIntel> towns = ClientClusterCache.getTerminalTowns(dimension);
 
@@ -122,8 +154,8 @@ public class WorldTerminalScreen extends Screen {
                 String line2 = String.format("§f坐标 (%d, %d, %d) §7| %s | §e第 %d 天 · %s 录入",
                         t.x(), t.y(), t.z(), anchorInfo, t.recordedDay(), t.recorder());
 
-                g.drawString(this.font, line1, panelX + 20, y + 5, 0xFF000000 | (t.colorRgb() & 0xFFFFFF), true);
-                g.drawString(this.font, line2, panelX + 20, y + 19, 0xC8D0DC, false);
+                g.drawString(this.font, this.font.plainSubstrByWidth(line1, panelW - 36), panelX + 20, y + 5, 0xFF000000 | (t.colorRgb() & 0xFFFFFF), true);
+                g.drawString(this.font, this.font.plainSubstrByWidth(line2, panelW - 36), panelX + 20, y + 19, 0xC8D0DC, false);
                 y += 38;
             }
         }

@@ -1,8 +1,9 @@
 {
   "id": "civil_adventure:illager_retaliation_raid",
-  "faction": "civil_adventure:adventure",
+  "faction": "civil_adventure:illager",
   "triggers": [
-    { "type": "tension_full", "min_tension": 100.0 }
+    { "type": "tension_full", "min_tension": 100.0 },
+    { "type": "anchor_destroyed" }
   ],
   "conditions": [
     { "type": "cooldown", "cooldown_ticks": 6000 }

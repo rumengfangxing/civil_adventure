@@ -98,8 +98,9 @@ public class AdventureSuppressorBlockEntity extends BlockEntity implements GeoBl
             return;
         }
 
-        // MODE_ACTIVE：确保重启存档后干扰场持续在线
-        if (serverLevel.getGameTime() % 60 == 0) {
+        // MODE_ACTIVE：按配置周期确保干扰场持续在线
+        int syncPeriod = Math.max(10, AdventureConfig.SUPPRESSOR_INTERVAL.get());
+        if (serverLevel.getGameTime() % syncPeriod == 0) {
             syncJammerRegistry(serverLevel);
         }
     }
@@ -113,19 +114,30 @@ public class AdventureSuppressorBlockEntity extends BlockEntity implements GeoBl
         if (!activate) {
             shutdownJammer();
             player.displayClientMessage(Component.literal("§e[压制核心] 已停止干扰场运行"), true);
-            openScreenFor(player);
             return;
         }
 
+        Set<String> validBuffIds = collectNearbyBuffIds(serverLevel);
         Set<String> cleaned = new LinkedHashSet<>();
         if (newSelectedBuffs != null) {
             for (String s : newSelectedBuffs) {
-                if (s != null && !s.isBlank()) cleaned.add(s.trim());
+                if (s != null && !s.isBlank()) {
+                    String trimmed = s.trim();
+                    if (validBuffIds.contains(trimmed)) {
+                        cleaned.add(trimmed);
+                    }
+                }
             }
         }
 
         if (cleaned.isEmpty() && !newBlockSpread) {
-            player.displayClientMessage(Component.literal("§c[压制核心] 请至少勾选 1 项要镇压的城镇增益或开启封锁蔓延"), true);
+            player.displayClientMessage(Component.literal("§c[压制核心] 请至少勾选 1 项附近探测到的有效城镇增益或开启封锁蔓延"), true);
+            return;
+        }
+
+        Item defaultItem = resolveItem(AdventureConfig.SUPPRESSOR_COST_ITEM.get());
+        if (defaultItem == null) {
+            player.displayClientMessage(Component.literal("§c[压制核心] 配置文件中的默认消耗品 ID 无效，已中止启动"), true);
             return;
         }
 
@@ -155,15 +167,14 @@ public class AdventureSuppressorBlockEntity extends BlockEntity implements GeoBl
         this.tuningTotalTicks = Math.max(20, AdventureConfig.SUPPRESSOR_TUNING_TICKS.get());
         this.tuningTicksRemaining = this.tuningTotalTicks;
         this.mode = MODE_TUNING;
+        syncJammerRegistry(serverLevel); // 调谐期间先解除旧激活条目，待调谐完毕后生效
 
         setBlockEnabled(serverLevel, true);
         syncToClients(serverLevel);
-        emitInterferenceEvents(serverLevel);
 
         player.displayClientMessage(Component.literal(
                 String.format("§b[压制核心] 正在调谐干扰频段（%.1f 秒后锁定 %d 项增益%s）",
                         tuningTotalTicks / 20.0, selectedBuffIds.size(), blockSpread ? " + 封锁蔓延" : "")), true);
-        openScreenFor(player);
     }
 
     public void shutdownJammer() {
@@ -177,7 +188,25 @@ public class AdventureSuppressorBlockEntity extends BlockEntity implements GeoBl
     }
 
     public void releaseSuppression() {
-        shutdownJammer();
+        this.mode = MODE_IDLE;
+        this.tuningTicksRemaining = 0;
+        if (level instanceof ServerLevel serverLevel) {
+            SuppressorRegistry.unregister(serverLevel, worldPosition);
+        }
+    }
+
+    private Set<String> collectNearbyBuffIds(ServerLevel serverLevel) {
+        Set<String> ids = new HashSet<>();
+        for (HostileTownRecord town : HostileTownStorage.get(serverLevel).getTownsNear(worldPosition, getRadiusBlocks())) {
+            FactionDefinition fac = FactionRegistry.getById(town.factionId());
+            if (fac == null) continue;
+            TownDirectionDef dir = fac.getTownDirection(town.directionId());
+            if (dir == null) continue;
+            for (TownBuffEntry b : dir.getBuffsForTier(town.tier())) {
+                ids.add(b.id());
+            }
+        }
+        return ids;
     }
 
     private void syncJammerRegistry(ServerLevel serverLevel) {
@@ -191,7 +220,7 @@ public class AdventureSuppressorBlockEntity extends BlockEntity implements GeoBl
     private void emitInterferenceEvents(ServerLevel serverLevel) {
         List<HostileTownRecord> nearby = HostileTownStorage.get(serverLevel).getTownsNear(worldPosition, getRadiusBlocks());
         for (HostileTownRecord town : nearby) {
-            TownEventManager.trigger(serverLevel, town, "suppressor_active", "suppressor_pos", worldPosition, selectedBuffIds.size());
+            TownEventManager.trigger(serverLevel, town, "suppressor_active", "suppressor_pos", worldPosition, selectedBuffIds.size() + (blockSpread ? 1 : 0));
         }
     }
 
@@ -331,8 +360,10 @@ public class AdventureSuppressorBlockEntity extends BlockEntity implements GeoBl
     }
 
     private void setBlockEnabled(ServerLevel serverLevel, boolean enabled) {
-        BlockState state = getBlockState();
-        if (state.hasProperty(AdventureSuppressorBlock.ENABLED) && state.getValue(AdventureSuppressorBlock.ENABLED) != enabled) {
+        BlockState state = serverLevel.getBlockState(worldPosition);
+        if (state.getBlock() instanceof AdventureSuppressorBlock
+                && state.hasProperty(AdventureSuppressorBlock.ENABLED)
+                && state.getValue(AdventureSuppressorBlock.ENABLED) != enabled) {
             serverLevel.setBlockAndUpdate(worldPosition, state.setValue(AdventureSuppressorBlock.ENABLED, enabled));
         }
     }
@@ -435,6 +466,22 @@ public class AdventureSuppressorBlockEntity extends BlockEntity implements GeoBl
         CompoundTag tag = super.getUpdateTag();
         saveAdditional(tag);
         return tag;
+    }
+
+    @Override
+    public void onLoad() {
+        super.onLoad();
+        if (level instanceof ServerLevel serverLevel && mode == MODE_ACTIVE) {
+            syncJammerRegistry(serverLevel);
+        }
+    }
+
+    @Override
+    public void setRemoved() {
+        super.setRemoved();
+        if (level instanceof ServerLevel serverLevel) {
+            SuppressorRegistry.unregister(serverLevel, worldPosition);
+        }
     }
 
     @Override

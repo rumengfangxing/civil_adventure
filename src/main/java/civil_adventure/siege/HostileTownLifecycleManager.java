@@ -314,7 +314,11 @@ public final class HostileTownLifecycleManager {
                     List<TownAnchor> remaining = new ArrayList<>(town.anchors());
                     remaining.remove(hit);
                     handleAnchorLoss(level, storage, town, hit, deathPos, remaining);
-                    continue;
+                    if (remaining.isEmpty() && !town.anchorlessManaged()) {
+                        continue;
+                    }
+                    town = storage.getById(town.id());
+                    if (town == null) continue;
                 }
             }
 
@@ -348,27 +352,37 @@ public final class HostileTownLifecycleManager {
             List<TownAnchor> remaining = new ArrayList<>(town.anchors().size());
             List<TownAnchor> lost = null;
 
+            boolean anchorPosUpdated = false;
             for (TownAnchor a : town.anchors()) {
                 boolean alive = true;
+                TownAnchor nextAnchor = a;
                 if (a.type() == TownAnchor.AnchorType.BLOCK && a.blockPos() != null) {
                     // 状态 A：未加载区块直接冻结保留
                     if (level.isLoaded(a.blockPos())) {
                         BlockState st = level.getBlockState(a.blockPos());
-                        if (st.isAir() || (!spec.isEmpty() && !spec.matchesBlock(st))) {
+                        boolean isManual = "cmd_anchor".equals(a.label()) || "api".equals(a.label());
+                        if (st.isAir() || (!isManual && !spec.isEmpty() && !spec.matchesBlock(st))) {
                             alive = false;
                         }
                     }
                 } else if (a.type() == TownAnchor.AnchorType.ENTITY && a.entityUuid() != null) {
                     BlockPos refPos = a.blockPos() != null ? a.blockPos() : town.epicenter();
-                    if (level.isLoaded(refPos)) {
+                    long chunkKey = net.minecraft.world.level.ChunkPos.asLong(refPos);
+                    if (level.areEntitiesLoaded(chunkKey)) {
                         Entity e = level.getEntity(a.entityUuid());
-                        if (e == null || !e.isAlive()) {
+                        if (e == null) {
+                            // 仅当未追踪到且不在附近已加载区块时才视为丢失；否则交由 LivingDeathEvent 精准结算
                             alive = false;
+                        } else if (!e.isAlive()) {
+                            alive = false;
+                        } else if (e.blockPosition().distSqr(refPos) > 256.0) {
+                            nextAnchor = TownAnchor.entity(e.getUUID(), e.blockPosition(), a.label());
+                            anchorPosUpdated = true;
                         }
                     }
                 }
                 if (alive) {
-                    remaining.add(a);
+                    remaining.add(nextAnchor);
                 } else {
                     if (lost == null) lost = new ArrayList<>();
                     lost.add(a);
@@ -376,9 +390,17 @@ public final class HostileTownLifecycleManager {
             }
 
             if (lost != null && !lost.isEmpty()) {
-                TownAnchor firstLost = lost.get(0);
-                BlockPos lossPos = firstLost.blockPos() != null ? firstLost.blockPos() : town.epicenter();
-                handleAnchorLoss(level, storage, town, firstLost, lossPos, remaining);
+                HostileTownRecord currentTown = town;
+                List<TownAnchor> working = new ArrayList<>(town.anchors());
+                for (TownAnchor lostAnchor : lost) {
+                    working.remove(lostAnchor);
+                    BlockPos lossPos = lostAnchor.blockPos() != null ? lostAnchor.blockPos() : currentTown.epicenter();
+                    handleAnchorLoss(level, storage, currentTown, lostAnchor, lossPos, new ArrayList<>(working));
+                    currentTown = storage.getById(currentTown.id());
+                    if (currentTown == null) break;
+                }
+            } else if (anchorPosUpdated) {
+                storage.putTown(town.withAnchors(remaining));
             }
         }
     }
@@ -415,15 +437,17 @@ public final class HostileTownLifecycleManager {
         String sound = "minecraft:ui.toast.challenge_complete";
         int duration = 110;
 
+        TownDirectionDef dirDef = fac != null ? fac.getTownDirection(removed.directionId()) : null;
+        String dirName = dirDef != null ? dirDef.displayName() : (removed.directionId().isEmpty() ? "默认" : removed.directionId());
         if (fac != null) {
             TownNotificationTemplate tpl = fac.getTownNotification("collapsed");
             if (tpl != null) {
                 if (tpl.title() != null && !tpl.title().isEmpty()) {
-                    title = tpl.formatTitle(removed.name(), facName, removed.tier(), removed.directionId(),
+                    title = tpl.formatTitle(removed.name(), facName, removed.tier(), dirName,
                             removed.origin().displayName(), removed.epicenter().getX(), removed.epicenter().getY(), removed.epicenter().getZ());
                 }
                 if (tpl.subtitle() != null && !tpl.subtitle().isEmpty()) {
-                    subtitle = tpl.formatSubtitle(removed.name(), facName, removed.tier(), removed.directionId(),
+                    subtitle = tpl.formatSubtitle(removed.name(), facName, removed.tier(), dirName,
                             removed.origin().displayName(), removed.epicenter().getX(), removed.epicenter().getY(), removed.epicenter().getZ());
                 }
                 if (tpl.colorRgb() >= 0) color = tpl.colorRgb();

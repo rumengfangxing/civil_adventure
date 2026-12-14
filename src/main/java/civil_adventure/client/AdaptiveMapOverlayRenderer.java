@@ -77,7 +77,8 @@ public final class AdaptiveMapOverlayRenderer {
 
             if (bw >= 18.0f && bh >= 18.0f) {
                 float pulse = 0.5f + 0.5f * (float) Math.sin(timeSec * 2.4f + (cluster.minCx * 0.7f));
-                int cornerAlpha = areaHit ? 0xCC : (int) (0x48 + pulse * 0x2C);
+                double opacity = AdventureConfig.MAP_OVERLAY_OPACITY != null ? AdventureConfig.MAP_OVERLAY_OPACITY.get() : 0.45;
+                int cornerAlpha = (int) Math.max(0, Math.min(255, Math.round((areaHit ? 0xCC : (0x48 + pulse * 0x2C)) * Math.max(0.15, opacity * 1.4))));
                 int cornerColor = (cornerAlpha << 24) | factionRgb;
                 int arm = (int) Math.max(3.0f, Math.min(7.0f, Math.min(bw, bh) * 0.22f));
                 drawCornerBrackets(guiGraphics, (int) bx1, (int) bz1, (int) bx2, (int) bz2, arm, cornerColor);

@@ -52,6 +52,11 @@ public final class SuppressorRegistry {
         }
     }
 
+    public static void clearDimension(ServerLevel level) {
+        if (level == null) return;
+        ACTIVE.remove(level.dimension().location());
+    }
+
     public static void clearAll() {
         ACTIVE.clear();
     }

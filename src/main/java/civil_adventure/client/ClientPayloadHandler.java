@@ -61,11 +61,10 @@ public class ClientPayloadHandler {
             );
             if (payload.sound() != null && !payload.sound().isEmpty()) {
                 ResourceLocation soundLoc = ResourceLocation.tryParse(payload.sound());
-                if (soundLoc != null && BuiltInRegistries.SOUND_EVENT.containsKey(soundLoc)) {
-                    SoundEvent se = BuiltInRegistries.SOUND_EVENT.get(soundLoc);
-                    if (se != null) {
-                        Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(se, 1.0F, 0.85F));
-                    }
+                if (soundLoc != null) {
+                    SoundEvent se = BuiltInRegistries.SOUND_EVENT.getOptional(soundLoc)
+                            .orElseGet(() -> SoundEvent.createVariableRangeEvent(soundLoc));
+                    Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(se, 1.0F, 0.85F));
                 }
             }
         });
@@ -82,6 +81,8 @@ public class ClientPayloadHandler {
             ClientClusterCache.applyTerminalSync(payload);
             if (payload.openScreen()) {
                 Minecraft.getInstance().setScreen(new WorldTerminalScreen(payload.dimension()));
+            } else if (Minecraft.getInstance().screen instanceof WorldTerminalScreen screen) {
+                screen.refreshAfterSync();
             }
         });
         ctx.setPacketHandled(true);

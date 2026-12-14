@@ -8,13 +8,15 @@
   "mixins": [
     "AdventureBlockChangeMixin",
     "CivilMapTintPaletteMixin",
+    "CivilRegionClassifierMixin",
     "CivilizationScoreMixin",
     "ZonePolicyMixin"
   ],
   "client": [
     "CivilMinimapMixin",
     "CivilWorldMapMixin",
-    "GuiMapMixin"
+    "GuiMapMixin",
+    "XaerosColorMixin"
   ],
   "server": []
 }

@@ -93,9 +93,15 @@ public class PlaceStructureAction implements SiegeAction {
         boolean placed = template.placeInWorld(level, finalPos, finalPos, settings, level.random, 2);
 
         if (placed) {
-            ResourceLocation factionId = (ctx.cluster() != null && ctx.cluster().hasDominance())
-                    ? ctx.cluster().getDominantFaction().id()
-                    : new ResourceLocation("civil_adventure", "adventure");
+            String facStr = ctx.getString("faction", null);
+            if ((facStr == null || facStr.isBlank()) && ctx.placeholders() != null) {
+                facStr = ctx.placeholders().get("faction");
+            }
+            ResourceLocation parsedFac = (facStr != null && !facStr.isBlank()) ? ResourceLocation.tryParse(facStr) : null;
+            ResourceLocation factionId = parsedFac != null ? parsedFac
+                    : ((ctx.cluster() != null && ctx.cluster().hasDominance())
+                            ? ctx.cluster().getDominantFaction().id()
+                            : new ResourceLocation("civil_adventure", "adventure"));
 
             double threatScore = ctx.getDouble("track_threat_score", 0.0);
             if (threatScore > 0.0) {
@@ -111,6 +117,9 @@ public class PlaceStructureAction implements SiegeAction {
                         new net.minecraft.nbt.CompoundTag()
                 );
                 civil_adventure.siege.CustomTerritoryStorage.get(level).addTerritory(rec);
+                if (civil_adventure.CivilAdventureMod.getScoreService() != null) {
+                    civil_adventure.CivilAdventureMod.getScoreService().rebuildClustersImmediately(level);
+                }
             }
 
             // 若配置了 establish_town: true，则按【模组 API 放置结构】途径确立敌对城镇

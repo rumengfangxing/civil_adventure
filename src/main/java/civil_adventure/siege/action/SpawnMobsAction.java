@@ -48,8 +48,8 @@ public class SpawnMobsAction implements SiegeAction {
         for (JsonElement element : entityList) {
             if (!element.isJsonObject()) continue;
             JsonObject obj = element.getAsJsonObject();
-            String entityIdStr = obj.has("entity") ? obj.get("entity").getAsString() : "";
-            int count = parseCount(obj.has("count") ? obj.get("count").getAsString() : "1", level);
+            String entityIdStr = obj.has("entity") ? ctx.resolveString(obj.get("entity").getAsString()) : "";
+            int count = parseCount(obj.has("count") ? ctx.resolveString(obj.get("count").getAsString()) : "1", level);
 
             Optional<EntityType<?>> typeOpt = BuiltInRegistries.ENTITY_TYPE.getOptional(new ResourceLocation(entityIdStr));
             if (typeOpt.isEmpty()) continue;

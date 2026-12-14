@@ -195,6 +195,10 @@ public class CivilAdventureCommand {
             return 0;
         }
         HostileTownRecord updated = AdventureAPI.modifyTownScore(level, town.id(), op, value);
+        if (updated == null) {
+            source.sendFailure(Component.literal("§c城镇分数更新失败"));
+            return 0;
+        }
         source.sendSuccess(() -> Component.literal(String.format(
                 "§a[城镇分数更新] §f%s §7分数: %.1f -> §e%.1f §7(Tier %d)",
                 updated.name(), town.currentScore(), updated.currentScore(), updated.tier())), true);
@@ -209,6 +213,10 @@ public class CivilAdventureCommand {
             return 0;
         }
         HostileTownRecord updated = AdventureAPI.addTownAnchor(level, town.id(), TownAnchor.block(pos, "cmd_anchor"));
+        if (updated == null) {
+            source.sendFailure(Component.literal("§c锚点绑定失败"));
+            return 0;
+        }
         source.sendSuccess(() -> Component.literal(String.format(
                 "§a[锚点已绑定] §f%s §7新增方块锚点 (%d, %d, %d)，当前总锚点数: §e%d",
                 updated.name(), pos.getX(), pos.getY(), pos.getZ(), updated.anchors().size())), true);

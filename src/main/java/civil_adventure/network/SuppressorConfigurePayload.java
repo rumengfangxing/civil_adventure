@@ -19,7 +19,7 @@ public record SuppressorConfigurePayload(
         buf.writeBlockPos(blockPos);
         buf.writeVarInt(selectedBuffIds.size());
         for (String id : selectedBuffIds) {
-            buf.writeUtf(id);
+            buf.writeUtf(id != null ? id : "");
         }
         buf.writeBoolean(blockSpread);
         buf.writeBoolean(activate);
@@ -28,6 +28,9 @@ public record SuppressorConfigurePayload(
     public static SuppressorConfigurePayload read(FriendlyByteBuf buf) {
         BlockPos pos = buf.readBlockPos();
         int count = buf.readVarInt();
+        if (count < 0 || count > 64) {
+            throw new IllegalArgumentException("Invalid suppressor buff count: " + count);
+        }
         List<String> list = new ArrayList<>(count);
         for (int i = 0; i < count; i++) {
             list.add(buf.readUtf());

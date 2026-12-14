@@ -117,7 +117,7 @@ public class HostileTerritoryNodeManager {
             int cx = ChunkCoordPacker.unpackCx(key);
             int cz = ChunkCoordPacker.unpackCz(key);
             for (CivillisStructureTracker.ActiveStructure as : CivillisStructureTracker.getActiveStructures(level, cx, cz)) {
-                if (as.faction().index() == dom.index() && as.remainingScore() > 0.0) {
+                if (as.isNatural() && as.faction().index() == dom.index() && as.remainingScore() > 0.0) {
                     return true;
                 }
             }
@@ -156,11 +156,12 @@ public class HostileTerritoryNodeManager {
         // 驱动低频锚点防误杀巡检
         HostileTownLifecycleManager.tickAnchorFallbackScan(level, currentTick);
 
+        long gameTime = level.getGameTime();
         boolean isIntervalPulse = (currentTick % 1200 == 0);
         for (HostileTerritoryNode node : nodesByClusterId.values()) {
-            node.tickDecay(currentTick);
+            node.tickDecay(gameTime);
 
-            if (isIntervalPulse && !node.isLockedOut(currentTick) && level.isLoaded(node.getEpicenter())) {
+            if (isIntervalPulse && !node.isLockedOut(gameTime) && level.isLoaded(node.getEpicenter())) {
                 MacroCluster cluster = civil_adventure.CivilAdventureMod.getScoreService() != null
                         ? civil_adventure.CivilAdventureMod.getScoreService().getClusterManager(level.dimension().location()).getClusterAt(node.getEpicenter())
                         : null;

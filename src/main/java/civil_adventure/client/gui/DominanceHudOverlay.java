@@ -22,6 +22,12 @@ public class DominanceHudOverlay {
     private static final int BAR_WIDTH = 2;
     private static final int BAR_HEIGHT = 12;
 
+    public static void clear() {
+        currentTitle = "";
+        currentSubtitle = "";
+        startTimeMs = 0L;
+    }
+
     public static void show(String title, String subtitle, int colorRgb, int durationTicks) {
         currentTitle = title != null ? title.trim() : "";
         currentSubtitle = subtitle != null ? subtitle.trim() : "";

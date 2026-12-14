@@ -154,7 +154,7 @@ public class AdventureConfig {
 
         SUPPRESSOR_TUNING_TICKS = builder
             .comment("压制器调谐启动过程时长（tick，20 tick = 1 秒；启动完成后持续维持，不再按时间耗材）")
-            .defineInRange("tuning_ticks", 100, 10, 2400);
+            .defineInRange("tuning_ticks", 200, 10, 2400);
 
         IGNORED_FACTIONS = builder
             .comment("压制方块忽略的派系白名单")
@@ -168,8 +168,14 @@ public class AdventureConfig {
     public static final ForgeConfigSpec SPEC;
 
     public static int parseHexColor(String hex) {
-        if (hex.startsWith("#")) hex = hex.substring(1);
-        if (hex.length() == 6) hex = "FF" + hex;
-        return (int) (Long.parseLong(hex, 16) & 0xFFFFFFFFL);
+        if (hex == null || hex.isBlank()) return 0xFFF08252;
+        try {
+            String clean = hex.trim();
+            if (clean.startsWith("#")) clean = clean.substring(1);
+            if (clean.length() == 6) clean = "FF" + clean;
+            return (int) (Long.parseLong(clean, 16) & 0xFFFFFFFFL);
+        } catch (NumberFormatException e) {
+            return 0xFFF08252;
+        }
     }
 }

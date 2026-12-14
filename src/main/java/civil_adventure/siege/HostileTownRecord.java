@@ -180,7 +180,8 @@ public record HostileTownRecord(
     public static HostileTownRecord load(CompoundTag tag) {
         UUID id = tag.hasUUID("Id") ? tag.getUUID("Id") : UUID.randomUUID();
         String name = tag.getString("Name");
-        ResourceLocation faction = new ResourceLocation(tag.getString("Faction"));
+        ResourceLocation parsedFac = ResourceLocation.tryParse(tag.getString("Faction"));
+        ResourceLocation faction = parsedFac != null ? parsedFac : new ResourceLocation("civil_adventure", "adventure");
         BlockPos pos = new BlockPos(tag.getInt("X"), tag.getInt("Y"), tag.getInt("Z"));
         OriginType origin = OriginType.fromName(tag.getString("Origin"));
         float current = tag.getFloat("CurrentScore");

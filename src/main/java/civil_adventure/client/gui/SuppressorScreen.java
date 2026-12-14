@@ -128,10 +128,10 @@ public class SuppressorScreen extends Screen {
                 SuppressorOpenScreenPayload.DetectedTownInfo t = data.towns().get(i);
                 g.fill(panelX + 12, ty, panelX + 154, ty + 30, 0xBB1C2129);
                 g.fill(panelX + 12, ty, panelX + 14, ty + 30, 0xFF000000 | (t.colorRgb() & 0xFFFFFF));
-                g.drawString(this.font, t.name(), panelX + 18, ty + 4, 0xFF000000 | (t.colorRgb() & 0xFFFFFF), true);
+                g.drawString(this.font, this.font.plainSubstrByWidth(t.name(), 132), panelX + 18, ty + 4, 0xFF000000 | (t.colorRgb() & 0xFFFFFF), true);
                 String anchorStr = t.anchorless() ? "API" : ("锚点:" + t.anchorCount());
                 String sub = "T" + t.tier() + " · " + t.directionName() + " · " + anchorStr + " · " + t.distBlocks() + "m";
-                g.drawString(this.font, sub, panelX + 18, ty + 16, 0xB8C0CC, false);
+                g.drawString(this.font, this.font.plainSubstrByWidth(sub, 132), panelX + 18, ty + 16, 0xB8C0CC, false);
                 ty += 34;
             }
         }
@@ -152,7 +152,8 @@ public class SuppressorScreen extends Screen {
         for (String id : selectedBuffs) {
             SuppressorOpenScreenPayload.DetectedBuffInfo info = uniqueBuffs.get(id);
             String item = (info != null && !info.costItem().isEmpty()) ? info.costItem() : data.defaultCostItem();
-            int count = (info != null && info.costCount() > 0) ? info.costCount() : 2;
+            int defaultCost = civil_adventure.config.AdventureConfig.SUPPRESSOR_BUFF_COST != null ? civil_adventure.config.AdventureConfig.SUPPRESSOR_BUFF_COST.get() : 2;
+            int count = (info != null && info.costCount() > 0) ? info.costCount() : defaultCost;
             map.merge(item, count, Integer::sum);
         }
         if (blockSpread && data.spreadBlockCost() > 0) {

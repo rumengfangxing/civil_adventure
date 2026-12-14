@@ -1,0 +1,7 @@
+{
+  "replace": false,
+  "values": [
+    "civil_adventure:adventure_suppressor",
+    "civil_adventure:world_terminal"
+  ]
+}

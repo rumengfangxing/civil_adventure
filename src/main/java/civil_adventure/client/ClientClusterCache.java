@@ -122,6 +122,7 @@ public final class ClientClusterCache {
     @SubscribeEvent
     public static void onClientLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {
         clear();
+        civil_adventure.client.gui.DominanceHudOverlay.clear();
     }
 
     @SubscribeEvent
@@ -147,6 +148,7 @@ public final class ClientClusterCache {
         DIMENSION_TOWN_PINS.put(dim, payload.townPins() != null ? List.copyOf(payload.townPins()) : List.of());
 
         var memory = KNOWN_FACTION_MEMORY.computeIfAbsent(dim, k -> new ConcurrentHashMap<>());
+        memory.keySet().retainAll(chunkMap.keySet());
         chunkMap.forEach((k, fIdx) -> {
             AdventureClusterSyncPayload.FactionInfo fi = FACTIONS.get(fIdx);
             if (fi != null) {
@@ -409,7 +411,7 @@ public final class ClientClusterCache {
             rawMap = ChunkBandClientCache.getRawDimensionMap(dim.toString());
         } catch (Throwable ignored) {}
 
-        int currentRawHash = (rawMap != null) ? rawMap.hashCode() : 0;
+        int currentRawHash = (rawMap != null) ? rawMap.size() : 0;
         Integer lastHash = LAST_RAW_BAND_HASH.get(dim);
 
         if (!DIRTY_DIMENSIONS.contains(dim)
@@ -423,14 +425,16 @@ public final class ClientClusterCache {
 
         Set<Long> candidateKeys = new HashSet<>();
         if (rawMap != null) {
-            for (Long2ByteMap.Entry entry : rawMap.long2ByteEntrySet()) {
-                if (entry.getByteValue() == 6) {
-                    long key = entry.getLongKey();
-                    int cx = ChunkCoordPacker.unpackCx(key);
-                    int cz = ChunkCoordPacker.unpackCz(key);
-                    if (isUnscoutedDanger(dim, cx, cz)) candidateKeys.add(key);
+            try {
+                for (Long2ByteMap.Entry entry : rawMap.long2ByteEntrySet()) {
+                    if (entry.getByteValue() == 6) {
+                        long key = entry.getLongKey();
+                        int cx = ChunkCoordPacker.unpackCx(key);
+                        int cz = ChunkCoordPacker.unpackCz(key);
+                        if (isUnscoutedDanger(dim, cx, cz)) candidateKeys.add(key);
+                    }
                 }
-            }
+            } catch (RuntimeException ignored) {}
         }
 
         var domMap = DIMENSION_DOMINANCE.get(dim);
@@ -525,6 +529,7 @@ public final class ClientClusterCache {
         if (isCivilizationChunk(dim, cx, cz)) return null;
 
         double opacity = AdventureConfig.MAP_OVERLAY_OPACITY.get();
+        if (opacity <= 0.001) return null;
 
         // 1. 未勘探冒险区：改用可配置柔和半透明暗幕（默认 0.45 保留地表地形轮廓）+ 清晰外边框
         if (isUnscoutedDanger(dim, cx, cz)) {

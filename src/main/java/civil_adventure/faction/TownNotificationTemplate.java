@@ -21,7 +21,9 @@ public record TownNotificationTemplate(
 
     private static String replace(String raw, String town, String faction, int tier, String direction, String origin, int x, int y, int z) {
         if (raw == null) return "";
-        return raw.replace("{town}", town != null ? town : "")
+        String safeTown = town != null ? town : "";
+        return raw.replace("{town_name}", safeTown)
+                .replace("{town}", safeTown)
                 .replace("{faction}", faction != null ? faction : "")
                 .replace("{tier}", String.valueOf(tier))
                 .replace("{direction}", direction != null ? direction : "")

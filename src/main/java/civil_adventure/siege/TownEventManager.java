@@ -106,8 +106,8 @@ public final class TownEventManager {
                 if (!reqDir.isEmpty() && !reqDir.equalsIgnoreCase(town.directionId())) {
                     continue;
                 }
-            } else if (allowedDirEvents != null && def.getRoot().has("town_direction_scoped")
-                    && def.getRoot().get("town_direction_scoped").getAsBoolean()) {
+            } else if (allowedDirEvents != null
+                    && (!def.getRoot().has("town_direction_scoped") || def.getRoot().get("town_direction_scoped").getAsBoolean())) {
                 if (!allowedDirEvents.contains(def.getId().toString()) && !allowedDirEvents.contains(def.getId().getPath())) {
                     continue;
                 }
@@ -123,24 +123,25 @@ public final class TownEventManager {
                 continue;
             }
 
-            if (!checkTownConditions(level, town, resolvedSource, def)) {
-                continue;
-            }
-
-            // 触发源允许在事件 JSON 中覆写 source_type
+            // 触发源允许在事件 JSON 中覆写 source_type，使用独立占位符拷贝避免污染后续事件
             BlockPos actionOrigin = resolvedSource;
+            Map<String, String> eventPlaceholders = new HashMap<>(placeholders);
             if (def.getRoot().has("source_type")) {
                 actionOrigin = resolveSourcePos(level, town, cluster, def.getRoot().get("source_type").getAsString(), explicitSourcePos);
-                placeholders.put("epicenter_x", String.valueOf(actionOrigin.getX()));
-                placeholders.put("epicenter_y", String.valueOf(actionOrigin.getY()));
-                placeholders.put("epicenter_z", String.valueOf(actionOrigin.getZ()));
+                eventPlaceholders.put("epicenter_x", String.valueOf(actionOrigin.getX()));
+                eventPlaceholders.put("epicenter_y", String.valueOf(actionOrigin.getY()));
+                eventPlaceholders.put("epicenter_z", String.valueOf(actionOrigin.getZ()));
+            }
+
+            if (!checkTownConditions(level, town, actionOrigin, def)) {
+                continue;
             }
 
             for (JsonObject actionCfg : def.getActions()) {
                 String actionType = actionCfg.has("type") ? actionCfg.get("type").getAsString() : "";
                 SiegeAction action = ActionRegistry.get(actionType);
                 if (action != null) {
-                    ActionContext aCtx = new ActionContext(level, cluster, null, actionOrigin, placeholders, actionCfg);
+                    ActionContext aCtx = new ActionContext(level, cluster, null, actionOrigin, eventPlaceholders, actionCfg);
                     try {
                         action.execute(aCtx);
                     } catch (Exception e) {

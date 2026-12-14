@@ -82,7 +82,7 @@ public final class FactionRegistry {
             "minecraft:event.raid.horn"
     );
 
-    private static final List<FactionDefinition> INDEX_TO_FACTION = new ArrayList<>();
+    private static volatile List<FactionDefinition> INDEX_TO_FACTION = List.of();
     private static final Map<ResourceLocation, FactionDefinition> ID_TO_FACTION = new ConcurrentHashMap<>();
     private static volatile boolean anyCustomBlocksRegistered = false;
 
@@ -93,20 +93,16 @@ public final class FactionRegistry {
     private FactionRegistry() {}
 
     private static synchronized void registerDefaultFactions() {
-        INDEX_TO_FACTION.clear();
         ID_TO_FACTION.clear();
-
-        INDEX_TO_FACTION.add(DEFAULT_CIVILIZATION);
         ID_TO_FACTION.put(DEFAULT_CIVILIZATION.id(), DEFAULT_CIVILIZATION);
-
-        INDEX_TO_FACTION.add(DEFAULT_ADVENTURE);
         ID_TO_FACTION.put(DEFAULT_ADVENTURE.id(), DEFAULT_ADVENTURE);
-
+        INDEX_TO_FACTION = List.of(DEFAULT_CIVILIZATION, DEFAULT_ADVENTURE);
         anyCustomBlocksRegistered = false;
     }
 
     public static synchronized void reload(ResourceManager manager) {
         registerDefaultFactions();
+        List<FactionDefinition> nextList = new ArrayList<>(INDEX_TO_FACTION);
         CivilAdventureMod.LOGGER.info("[civil_adventure][Step 1/FactionLoad] ========== 开始加载生态对抗派系配置 ==========");
 
         if (manager == null) {
@@ -292,7 +288,7 @@ public final class FactionRegistry {
                         townNotifications
                 );
 
-                INDEX_TO_FACTION.add(def);
+                nextList.add(def);
                 ID_TO_FACTION.put(factionId, def);
                 if (def.hasAnyBlocks()) {
                     anyCustomBlocksRegistered = true;
@@ -311,6 +307,7 @@ public final class FactionRegistry {
             }
         }
 
+        INDEX_TO_FACTION = List.copyOf(nextList);
         CivilAdventureMod.LOGGER.info("[civil_adventure][Step 1/FactionLoad] 派系加载完成，共注册 {} 个生态对抗派系 (自定义方块快筛活跃: {})",
                 INDEX_TO_FACTION.size(), anyCustomBlocksRegistered);
     }

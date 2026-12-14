@@ -75,7 +75,8 @@ public class EntityFactionTagManager {
             if (!living.isAlive()) continue;
 
             BlockPos pos = living.blockPosition();
-            MacroCluster cluster = CivilAdventureMod.getScoreService().getClusterAt(level, pos);
+            var scoreSvc = CivilAdventureMod.getScoreService();
+            MacroCluster cluster = scoreSvc != null ? scoreSvc.getClusterAt(level, pos) : null;
 
             if (cluster != null && cluster.hasDominance()) {
                 FactionDefinition dominant = cluster.getDominantFaction();
@@ -124,6 +125,24 @@ public class EntityFactionTagManager {
             if (notTag != null && !notTag.isEmpty() && !notTag.equals(keepTag) && tags.contains(notTag)) {
                 if (toRemove == null) toRemove = new ArrayList<>(2);
                 toRemove.add(notTag);
+            }
+            for (EntityBuffRule rule : faction.entityBuffRules()) {
+                for (String gt : rule.grantTags()) {
+                    if (gt != null && !gt.isEmpty() && !gt.equals(keepTag) && tags.contains(gt)) {
+                        if (toRemove == null) toRemove = new ArrayList<>(2);
+                        toRemove.add(gt);
+                    }
+                }
+            }
+            for (TownDirectionDef dir : faction.townDirections()) {
+                for (TownBuffEntry buff : dir.buffs()) {
+                    for (String gt : buff.grantTags()) {
+                        if (gt != null && !gt.isEmpty() && !gt.equals(keepTag) && tags.contains(gt)) {
+                            if (toRemove == null) toRemove = new ArrayList<>(2);
+                            toRemove.add(gt);
+                        }
+                    }
+                }
             }
         }
 
@@ -193,7 +212,8 @@ public class EntityFactionTagManager {
             }
 
             BlockPos pos = lease.entity.blockPosition();
-            MacroCluster cluster = CivilAdventureMod.getScoreService().getClusterAt(level, pos);
+            var scoreSvc = CivilAdventureMod.getScoreService();
+            MacroCluster cluster = scoreSvc != null ? scoreSvc.getClusterAt(level, pos) : null;
             boolean stillInZone = cluster != null && cluster.hasDominance() &&
                     cluster.getDominantFaction() != null &&
                     cluster.getDominantFaction().id().equals(lease.faction.id());
@@ -227,17 +247,8 @@ public class EntityFactionTagManager {
         ResourceLocation entityKey = BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType());
         String entityId = entityKey != null ? entityKey.toString() : "";
 
-        boolean matchedSpecificRule = false;
-        for (EntityBuffRule rule : faction.entityBuffRules()) {
-            if (rule.matches(entity)) {
-                matchedSpecificRule = true;
-                for (EntityConfig.AttrMod a : rule.attributes()) mergeAttrHighest(mergedAttrs, a);
-                for (EntityConfig.EffectDef e : rule.effects()) mergeEffectHighest(mergedEffects, e);
-                mergedGrantTags.addAll(rule.grantTags());
-            }
-        }
-
-        if (isWhitelisted && !matchedSpecificRule) {
+        // 第一层通用增益：所有白名单生物始终享受派系基础属性/药水，再与精细规则叠加（同类取最高）
+        if (isWhitelisted) {
             EntityConfig legacyCustom = AdventureEntityLoader.getConfig(entityId);
             List<EntityConfig.AttrMod> baseAttrs = (legacyCustom != null && !legacyCustom.attributes().isEmpty())
                     ? legacyCustom.attributes()
@@ -247,6 +258,14 @@ public class EntityFactionTagManager {
                     : faction.potionEffects();
             for (EntityConfig.AttrMod a : baseAttrs) mergeAttrHighest(mergedAttrs, a);
             for (EntityConfig.EffectDef e : baseEffects) mergeEffectHighest(mergedEffects, e);
+        }
+
+        for (EntityBuffRule rule : faction.entityBuffRules()) {
+            if (rule.matches(entity)) {
+                for (EntityConfig.AttrMod a : rule.attributes()) mergeAttrHighest(mergedAttrs, a);
+                for (EntityConfig.EffectDef e : rule.effects()) mergeEffectHighest(mergedEffects, e);
+                mergedGrantTags.addAll(rule.grantTags());
+            }
         }
 
         // ── 第二层：钉在本冒险区聚类上的所有同派系敌对城镇（派系校验通过即多钉并存生效） ──

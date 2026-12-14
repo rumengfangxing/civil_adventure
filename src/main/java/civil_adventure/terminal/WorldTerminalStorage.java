@@ -171,6 +171,13 @@ public class WorldTerminalStorage extends SavedData {
         int changed = 0;
         if (uploadedChunks != null) {
             for (RecordedChunkIntel c : uploadedChunks) {
+                RecordedChunkIntel prev = chunks.get(c.chunkKey());
+                if (prev != null
+                        && Objects.equals(prev.factionId(), c.factionId())
+                        && Objects.equals(prev.factionName(), c.factionName())
+                        && prev.colorRgb() == c.colorRgb()) {
+                    continue;
+                }
                 chunks.put(c.chunkKey(), new RecordedChunkIntel(
                         c.chunkKey(), c.factionId(), c.factionName(), c.colorRgb(), currentDay, recorder
                 ));
@@ -179,6 +186,17 @@ public class WorldTerminalStorage extends SavedData {
         }
         if (uploadedTowns != null) {
             for (RecordedTownIntel t : uploadedTowns) {
+                RecordedTownIntel prev = towns.get(t.townId());
+                if (prev != null
+                        && Objects.equals(prev.name(), t.name())
+                        && Objects.equals(prev.factionId(), t.factionId())
+                        && prev.x() == t.x() && prev.y() == t.y() && prev.z() == t.z()
+                        && prev.tier() == t.tier()
+                        && Objects.equals(prev.directionName(), t.directionName())
+                        && prev.anchorCount() == t.anchorCount()
+                        && prev.anchorless() == t.anchorless()) {
+                    continue;
+                }
                 towns.put(t.townId(), new RecordedTownIntel(
                         t.townId(), t.name(), t.factionId(), t.factionName(), t.colorRgb(),
                         t.x(), t.y(), t.z(), t.tier(), t.directionName(), t.anchorCount(), t.anchorless(),

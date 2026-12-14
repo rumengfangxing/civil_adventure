@@ -17,6 +17,16 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 @Mixin(targets = "civil.compat.xaeros.highlight.CivilMinimapChunkBandHighlighter", remap = false)
 public class CivilMinimapMixin {
 
+    @Inject(method = "calculateRegionHash", at = @At("RETURN"), cancellable = true, require = 0)
+    private void adventure$onCalculateRegionHash(ResourceKey<Level> dimKey, int rx, int rz, CallbackInfoReturnable<Integer> cir) {
+        if (dimKey == null) return;
+        int extra = ClientClusterCache.getRegionHighlightHash(dimKey.location(), rx, rz);
+        if (extra != 0) {
+            Integer orig = cir.getReturnValue();
+            cir.setReturnValue((orig != null ? orig : 0) ^ extra);
+        }
+    }
+
     @Inject(method = "regionHasHighlights", at = @At("HEAD"), cancellable = true, require = 0)
     private void adventure$onRegionHasHighlights(ResourceKey<Level> dimKey, int rx, int rz, CallbackInfoReturnable<Boolean> cir) {
         if (dimKey == null) return;
