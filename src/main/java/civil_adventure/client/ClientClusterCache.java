@@ -6,6 +6,8 @@ import civil_adventure.client.profile.OverlayProfileRegistry;
 import civil_adventure.config.AdventureConfig;
 import civil_adventure.core.ChunkCoordPacker;
 import civil_adventure.network.AdventureClusterSyncPayload;
+import civil_adventure.network.WorldTerminalSyncPayload;
+import civil_adventure.terminal.WorldTerminalStorage;
 import civil.compat.bandsync.ChunkBandClientCache;
 import civil.compat.xaeros.highlight.CivilXaeroChunkBandHighlightSupport;
 import it.unimi.dsi.fastutil.longs.Long2ByteMap;
@@ -21,9 +23,9 @@ import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * 客户端专属宏观领地显性统治缓存与战争迷雾系统。
- * 完全由服务端 S2C 数据包与客户端本地侦察驱动更新，供 Xaero 小地图/大地图在客户端渲染线程高效、线程安全地读取。
- * 支持按维度隔离的迷雾缓存、近邻桥接聚类脏标记缓存、断开连接重置与派系持久记忆。
+ * 客户端宏观冒险区缓存、敌对城镇图钉缓存与世界终端共享情报层。
+ * - 默认采用柔和半透明遮罩（受 MAP_OVERLAY_OPACITY 控制），保留地形可读性；
+ * - 区分实时同步的敌对城镇图钉（DIMENSION_TOWN_PINS）与世界终端拉取的持久化共享情报（TERMINAL_CHUNKS / TERMINAL_TOWNS）。
  */
 @Mod.EventBusSubscriber(modid = CivilAdventureMod.MOD_ID, value = Dist.CLIENT, bus = Mod.EventBusSubscriber.Bus.FORGE)
 public final class ClientClusterCache {
@@ -53,71 +55,53 @@ public final class ClientClusterCache {
             this.estimatedScore = estimatedScore;
         }
 
-        public AdventureClusterSyncPayload.FactionInfo getDominantFaction() {
-            return dominantFaction;
-        }
-
-        public double getEstimatedScore() {
-            return estimatedScore;
-        }
+        public AdventureClusterSyncPayload.FactionInfo getDominantFaction() { return dominantFaction; }
+        public double getEstimatedScore() { return estimatedScore; }
 
         public double getCenterWorldX() {
             if (chunkKeys.isEmpty()) return (minCx * 16.0 + maxCx * 16.0 + 16.0) / 2.0;
             double sum = 0;
-            for (long k : chunkKeys) {
-                sum += ChunkCoordPacker.unpackCx(k) * 16.0 + 8.0;
-            }
+            for (long k : chunkKeys) sum += ChunkCoordPacker.unpackCx(k) * 16.0 + 8.0;
             return sum / chunkKeys.size();
         }
 
         public double getCenterWorldZ() {
             if (chunkKeys.isEmpty()) return (minCz * 16.0 + maxCz * 16.0 + 16.0) / 2.0;
             double sum = 0;
-            for (long k : chunkKeys) {
-                sum += ChunkCoordPacker.unpackCz(k) * 16.0 + 8.0;
-            }
+            for (long k : chunkKeys) sum += ChunkCoordPacker.unpackCz(k) * 16.0 + 8.0;
             return sum / chunkKeys.size();
         }
     }
 
     private static final Map<Byte, AdventureClusterSyncPayload.FactionInfo> FACTIONS = new ConcurrentHashMap<>();
     private static final Map<ResourceLocation, ConcurrentHashMap<Long, Byte>> DIMENSION_DOMINANCE = new ConcurrentHashMap<>();
-
-    // 客户端持久记忆的派系领地表（防止玩家探明后离开导致服务端卸载区块后丢失派系颜色）
     private static final Map<ResourceLocation, ConcurrentHashMap<Long, AdventureClusterSyncPayload.FactionInfo>> KNOWN_FACTION_MEMORY = new ConcurrentHashMap<>();
+    private static final Map<ResourceLocation, List<AdventureClusterSyncPayload.TownPinInfo>> DIMENSION_TOWN_PINS = new ConcurrentHashMap<>();
 
-    // [修复 C-01] 按维度隔离已侦察区块集合
+    // 世界终端共享情报缓存（按维度与版本号隔离）
+    private static final Map<ResourceLocation, Long> TERMINAL_REVISION = new ConcurrentHashMap<>();
+    private static final Map<ResourceLocation, ConcurrentHashMap<Long, WorldTerminalStorage.RecordedChunkIntel>> TERMINAL_CHUNKS = new ConcurrentHashMap<>();
+    private static final Map<ResourceLocation, List<WorldTerminalStorage.RecordedTownIntel>> TERMINAL_TOWNS = new ConcurrentHashMap<>();
+
     private static final Map<ResourceLocation, Set<Long>> SCOUTED_CHUNKS_BY_DIM = new ConcurrentHashMap<>();
-
-    // [修复 REG-03] 维度网络同步版本号 + Region 侦察版本号，供 Xaero World Map 增量刷新 Region 纹理
     private static final Map<ResourceLocation, Integer> DIMENSION_SYNC_REVISION = new ConcurrentHashMap<>();
     private static final Map<ResourceLocation, ConcurrentHashMap<Long, Integer>> REGION_SCOUT_REVISION = new ConcurrentHashMap<>();
 
-    // [修复 C-04 & REG-02] 未知危险区聚类缓存与脏标记（带哈希校验，避免 60~240 FPS 每帧全维度重跑 24 邻域 BFS）
     private static final Map<ResourceLocation, List<ZoneCluster>> CACHED_UNSCOUTED_CLUSTERS = new ConcurrentHashMap<>();
     private static final Map<ResourceLocation, Integer> LAST_RAW_BAND_HASH = new ConcurrentHashMap<>();
     private static final Set<ResourceLocation> DIRTY_DIMENSIONS = ConcurrentHashMap.newKeySet();
 
-    // 追踪玩家上次触发侦察的区块坐标，避免同区块内每 Tick 重复循环
     private static ResourceLocation lastScoutDim = null;
     private static int lastScoutChunkX = Integer.MIN_VALUE;
     private static int lastScoutChunkZ = Integer.MIN_VALUE;
 
-    // 近邻桥接邻域 (Chebyshev 距离 <= 2，包含 8-连通角点与跨越 1 区块河流/道路/侦察小径的桥接，共 24 偏移)
     private static final int[][] BRIDGING_OFFSETS;
     static {
         List<int[]> offsets = new ArrayList<>();
-        // 4-正向相邻
-        offsets.add(new int[]{1, 0});
-        offsets.add(new int[]{-1, 0});
-        offsets.add(new int[]{0, 1});
-        offsets.add(new int[]{0, -1});
-        // 4-角点对角 (8-连通)
-        offsets.add(new int[]{1, 1});
-        offsets.add(new int[]{1, -1});
-        offsets.add(new int[]{-1, 1});
-        offsets.add(new int[]{-1, -1});
-        // 距离 2 的外圈近邻桥接 (跨越 1 区块缝隙)
+        offsets.add(new int[]{1, 0}); offsets.add(new int[]{-1, 0});
+        offsets.add(new int[]{0, 1}); offsets.add(new int[]{0, -1});
+        offsets.add(new int[]{1, 1}); offsets.add(new int[]{1, -1});
+        offsets.add(new int[]{-1, 1}); offsets.add(new int[]{-1, -1});
         for (int dx = -2; dx <= 2; dx++) {
             for (int dz = -2; dz <= 2; dz++) {
                 if (Math.max(Math.abs(dx), Math.abs(dz)) == 2) {
@@ -160,30 +144,101 @@ public final class ClientClusterCache {
 
         ConcurrentHashMap<Long, Byte> chunkMap = new ConcurrentHashMap<>(payload.chunkDominance());
         DIMENSION_DOMINANCE.put(dim, chunkMap);
+        DIMENSION_TOWN_PINS.put(dim, payload.townPins() != null ? List.copyOf(payload.townPins()) : List.of());
 
-        // 将服务端同步来的非文明危险派系写入客户端持久记忆，避免区块卸载后颜色退化
         var memory = KNOWN_FACTION_MEMORY.computeIfAbsent(dim, k -> new ConcurrentHashMap<>());
         chunkMap.forEach((k, fIdx) -> {
             AdventureClusterSyncPayload.FactionInfo fi = FACTIONS.get(fIdx);
             if (fi != null) {
-                if (fi.isCivilization()) {
-                    memory.remove(k);
-                } else {
-                    memory.put(k, fi);
-                }
+                if (fi.isCivilization()) memory.remove(k);
+                else memory.put(k, fi);
             }
         });
 
-        // [修复 REG-03] 递增维度网络同步版本号，确保同尺寸易主或数据更替时 Xaero 即时重绘
         DIMENSION_SYNC_REVISION.merge(dim, 1, Integer::sum);
         DIRTY_DIMENSIONS.add(dim);
     }
 
+    public static void applyTerminalSync(WorldTerminalSyncPayload payload) {
+        if (payload == null) return;
+        ResourceLocation dim = payload.dimension();
+        TERMINAL_REVISION.put(dim, payload.revision());
+        if (payload.hasData()) {
+            ConcurrentHashMap<Long, WorldTerminalStorage.RecordedChunkIntel> map = new ConcurrentHashMap<>();
+            for (WorldTerminalStorage.RecordedChunkIntel c : payload.chunks()) {
+                map.put(c.chunkKey(), c);
+            }
+            TERMINAL_CHUNKS.put(dim, map);
+            TERMINAL_TOWNS.put(dim, List.copyOf(payload.towns()));
+            DIMENSION_SYNC_REVISION.merge(dim, 1, Integer::sum);
+            DIRTY_DIMENSIONS.add(dim);
+        }
+    }
+
+    public static long getTerminalRevision(ResourceLocation dim) {
+        return dim != null ? TERMINAL_REVISION.getOrDefault(dim, 0L) : 0L;
+    }
+
+    public static int getTerminalChunkCount(ResourceLocation dim) {
+        var map = dim != null ? TERMINAL_CHUNKS.get(dim) : null;
+        return map != null ? map.size() : 0;
+    }
+
+    public static List<WorldTerminalStorage.RecordedTownIntel> getTerminalTowns(ResourceLocation dim) {
+        if (dim == null) return List.of();
+        return TERMINAL_TOWNS.getOrDefault(dim, List.of());
+    }
+
+    public static List<AdventureClusterSyncPayload.TownPinInfo> getTownPins(ResourceLocation dim) {
+        if (dim == null) return List.of();
+        return DIMENSION_TOWN_PINS.getOrDefault(dim, List.of());
+    }
+
+    /**
+     * 导出客户端本地已知的危险区块，供玩家在世界终端一键录入服务端持久化情报库。
+     */
+    public static List<WorldTerminalStorage.RecordedChunkIntel> exportLocalChunksForTerminal(
+            ResourceLocation dim, long currentDay, String recorder) {
+        if (dim == null) return List.of();
+        List<WorldTerminalStorage.RecordedChunkIntel> out = new ArrayList<>();
+        var memory = KNOWN_FACTION_MEMORY.get(dim);
+        if (memory != null) {
+            for (Map.Entry<Long, AdventureClusterSyncPayload.FactionInfo> e : memory.entrySet()) {
+                AdventureClusterSyncPayload.FactionInfo fi = e.getValue();
+                if (fi != null && !fi.isCivilization()) {
+                    String fName = Component.translatable(fi.nameKey()).getString();
+                    out.add(new WorldTerminalStorage.RecordedChunkIntel(
+                            e.getKey(), fi.nameKey(), fName, fi.colorRgb(), currentDay, recorder
+                    ));
+                    if (out.size() >= 4096) break;
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
+     * 导出客户端本地已知的敌对城镇，供玩家在世界终端一键录入服务端持久化情报库。
+     */
+    public static List<WorldTerminalStorage.RecordedTownIntel> exportLocalTownsForTerminal(
+            ResourceLocation dim, long currentDay, String recorder) {
+        if (dim == null) return List.of();
+        List<WorldTerminalStorage.RecordedTownIntel> out = new ArrayList<>();
+        for (AdventureClusterSyncPayload.TownPinInfo pin : getTownPins(dim)) {
+            out.add(new WorldTerminalStorage.RecordedTownIntel(
+                    pin.id(), pin.name(), pin.factionId(), pin.factionName(), pin.colorRgb(),
+                    pin.x(), pin.y(), pin.z(), pin.tier(), pin.directionName(),
+                    pin.anchorCount(), pin.anchorless(), currentDay, recorder
+            ));
+        }
+        return out;
+    }
+
     public static AdventureClusterSyncPayload.FactionInfo getDominantFaction(ResourceLocation dim, int cx, int cz) {
         if (dim == null) return null;
+        long key = ChunkCoordPacker.pack(cx, cz);
         var map = DIMENSION_DOMINANCE.get(dim);
         if (map != null) {
-            long key = ChunkCoordPacker.pack(cx, cz);
             Byte fIdx = map.get(key);
             if (fIdx != null) {
                 AdventureClusterSyncPayload.FactionInfo live = FACTIONS.get(fIdx);
@@ -192,18 +247,18 @@ public final class ClientClusterCache {
         }
         var memory = KNOWN_FACTION_MEMORY.get(dim);
         if (memory != null) {
-            long key = ChunkCoordPacker.pack(cx, cz);
-            return memory.get(key);
+            AdventureClusterSyncPayload.FactionInfo mem = memory.get(key);
+            if (mem != null) return mem;
         }
         return null;
     }
 
-    /**
-     * [修复 C-01 & REG-03] 由 ClientTickEvent 实时驱动，并支持跨区块移动去重。
-     * 玩家走到哪取消到哪：以玩家当前世界坐标为中心，自动侦察探明周围 9x9 区块 (~144米范围)。
-     * 同时标记 (cx±1, cz±1) 所在的相邻 Region，确保跨 Region 边界的 4-邻接黑盒外框同步刷新。
-     * 返回本次是否有新区块被探明。
-     */
+    public static WorldTerminalStorage.RecordedChunkIntel getTerminalChunkIntel(ResourceLocation dim, int cx, int cz) {
+        if (dim == null) return null;
+        var map = TERMINAL_CHUNKS.get(dim);
+        return map != null ? map.get(ChunkCoordPacker.pack(cx, cz)) : null;
+    }
+
     public static boolean updatePlayerScouting(ResourceLocation dim, double playerX, double playerZ) {
         if (dim == null) return false;
         int pcx = ((int) Math.floor(playerX)) >> 4;
@@ -229,7 +284,6 @@ public final class ClientClusterCache {
                 long key = ChunkCoordPacker.pack(cx, cz);
                 if (scouted.add(key)) {
                     changed = true;
-                    // [修复 REG-03] 标记 (cx±1, cz±1) 所在 Region，保证跨边界 4-邻接红框外框同步刷新
                     for (int nrx = (cx - 1) >> 5; nrx <= (cx + 1) >> 5; nrx++) {
                         for (int nrz = (cz - 1) >> 5; nrz <= (cz + 1) >> 5; nrz++) {
                             touchedRegions.add((((long) nrx) << 32) | (nrz & 0xFFFFFFFFL));
@@ -254,9 +308,6 @@ public final class ClientClusterCache {
         return scouted != null && scouted.contains(key);
     }
 
-    /**
-     * [修复 REG-03] 获取指定 Region 的侦察与同步复合版本哈希，供 Xaero 大地图即时检测并重新烘培纹理。
-     */
     public static int getRegionHighlightHash(ResourceLocation dim, int rx, int rz) {
         if (dim == null) return 0;
         int scoutRev = 0;
@@ -265,7 +316,6 @@ public final class ClientClusterCache {
             long rKey = (((long) rx) << 32) | (rz & 0xFFFFFFFFL);
             scoutRev = revMap.getOrDefault(rKey, 0);
         }
-        // 纯荒野空 Region 短路：无侦察且无任何高亮时恒定返回 0，消除空刷新开销
         if (scoutRev == 0 && !regionHasAnyHighlights(dim, rx, rz)) {
             return 0;
         }
@@ -273,14 +323,11 @@ public final class ClientClusterCache {
         return scoutRev * 31 + syncRev;
     }
 
-    /**
-     * 文明区绝对安全判定：文礼原生 HIGH 区 (band == 3) 或显性文明派系统治区绝对不可被视为危险黑盒！
-     */
     public static boolean isCivilizationChunk(ResourceLocation dim, int cx, int cz) {
         if (dim == null) return false;
         try {
             byte band = ChunkBandClientCache.getBand(dim.toString(), cx, cz);
-            if (band >= 0 && band <= 4) return true; // 0~4 均为文明领地
+            if (band >= 0 && band <= 4) return true;
         } catch (Throwable ignored) {}
 
         AdventureClusterSyncPayload.FactionInfo dom = getDominantFaction(dim, cx, cz);
@@ -292,18 +339,12 @@ public final class ClientClusterCache {
         if (isCivilizationChunk(dim, cx, cz)) return false;
         try {
             byte band = ChunkBandClientCache.getBand(dim.toString(), cx, cz);
-            return band == 6; // 6 = ZONE (文礼原生冒险区)
+            return band == 6;
         } catch (Throwable ignored) {
             return false;
         }
     }
 
-    /**
-     * [修复 C-02] 判定指定区块是否为“未勘明的未知危险冒险区”（需渲染不透明黑盒遮罩）：
-     * 1. 绝对排除文明区
-     * 2. 玩家走到哪取消到哪：排除按维度已侦察的区块
-     * 3. 只要是非文明危险区（自定义派系如真菌领地，或文礼原生冒险区），未侦察前一律视为未知危险！
-     */
     public static boolean isUnscoutedDanger(ResourceLocation dim, int cx, int cz) {
         if (dim == null) return false;
         if (isCivilizationChunk(dim, cx, cz)) return false;
@@ -322,12 +363,10 @@ public final class ClientClusterCache {
         if (isCivilizationChunk(dim, cx, cz)) return false;
         if (isUnscoutedDanger(dim, cx, cz)) return true;
         AdventureClusterSyncPayload.FactionInfo dom = getDominantFaction(dim, cx, cz);
-        return dom != null && !dom.isCivilization();
+        if (dom != null && !dom.isCivilization()) return true;
+        return getTerminalChunkIntel(dim, cx, cz) != null;
     }
 
-    /**
-     * [修复 M-02] 预先获取维度 Map 引用，消除 32x32 循环中 4,096 次重复哈希查找与 dim.toString()
-     */
     public static boolean regionHasAnyHighlights(ResourceLocation dim, int rx, int rz) {
         if (dim == null) return false;
         int startCx = rx << 5;
@@ -335,6 +374,7 @@ public final class ClientClusterCache {
 
         var domMap = DIMENSION_DOMINANCE.get(dim);
         var memMap = KNOWN_FACTION_MEMORY.get(dim);
+        var termMap = TERMINAL_CHUNKS.get(dim);
         Long2ByteMap rawBandMap = null;
         try {
             rawBandMap = ChunkBandClientCache.getRawDimensionMap(dim.toString());
@@ -347,13 +387,13 @@ public final class ClientClusterCache {
                 long key = ChunkCoordPacker.pack(cx, cz);
 
                 byte band = (rawBandMap != null) ? rawBandMap.getOrDefault(key, (byte) -1) : -1;
-                if (band >= 0 && band <= 4) continue; // 文明区
+                if (band >= 0 && band <= 4) continue;
 
                 Byte fIdx = (domMap != null) ? domMap.get(key) : null;
                 AdventureClusterSyncPayload.FactionInfo dom = (fIdx != null) ? FACTIONS.get(fIdx) : (memMap != null ? memMap.get(key) : null);
                 if (dom != null && dom.isCivilization()) continue;
 
-                if (dom != null || band == 6) {
+                if (dom != null || band == 6 || (termMap != null && termMap.containsKey(key))) {
                     return true;
                 }
             }
@@ -361,12 +401,6 @@ public final class ClientClusterCache {
         return false;
     }
 
-    /**
-     * [修复 C-03, C-04 & REG-02] 带脏标记缓存与哈希校验的 24 邻域桥接聚类：
-     * 1. 采用 rawMap.hashCode() 替代单纯的 size()，捕获同尺寸下的区块 band 变化；
-     * 2. 遍历 rawMap (band == 6)、DIMENSION_DOMINANCE 以及 KNOWN_FACTION_MEMORY，杜绝服务端区块卸载后有黑盒无标牌；
-     * 3. 统计每个 Cluster 的主导派系以激活 Profile 预设。
-     */
     public static List<ZoneCluster> getUnscoutedDangerClusters(ResourceLocation dim) {
         if (dim == null) return Collections.emptyList();
 
@@ -394,39 +428,31 @@ public final class ClientClusterCache {
                     long key = entry.getLongKey();
                     int cx = ChunkCoordPacker.unpackCx(key);
                     int cz = ChunkCoordPacker.unpackCz(key);
-                    if (isUnscoutedDanger(dim, cx, cz)) {
-                        candidateKeys.add(key);
-                    }
+                    if (isUnscoutedDanger(dim, cx, cz)) candidateKeys.add(key);
                 }
             }
         }
 
-        // 1. 服务端当前加载同步的自定义派系（如真菌 fungal）未侦察区块纳入聚类
         var domMap = DIMENSION_DOMINANCE.get(dim);
         if (domMap != null) {
             for (Map.Entry<Long, Byte> entry : domMap.entrySet()) {
                 AdventureClusterSyncPayload.FactionInfo fi = FACTIONS.get(entry.getValue());
                 if (fi != null && !fi.isCivilization()) {
                     long key = entry.getKey();
-                    int cx = ChunkCoordPacker.unpackCx(key);
-                    int cz = ChunkCoordPacker.unpackCz(key);
-                    if (isUnscoutedDanger(dim, cx, cz)) {
+                    if (isUnscoutedDanger(dim, ChunkCoordPacker.unpackCx(key), ChunkCoordPacker.unpackCz(key))) {
                         candidateKeys.add(key);
                     }
                 }
             }
         }
 
-        // 2. [修复 REG-02] 客户端持久记忆中曾同步过、后在服务端卸载但尚未被探明的危险区块也纳入聚类，防止有黑盒无标牌
         var memMap = KNOWN_FACTION_MEMORY.get(dim);
         if (memMap != null) {
             for (Map.Entry<Long, AdventureClusterSyncPayload.FactionInfo> entry : memMap.entrySet()) {
                 AdventureClusterSyncPayload.FactionInfo fi = entry.getValue();
                 if (fi != null && !fi.isCivilization()) {
                     long key = entry.getKey();
-                    int cx = ChunkCoordPacker.unpackCx(key);
-                    int cz = ChunkCoordPacker.unpackCz(key);
-                    if (isUnscoutedDanger(dim, cx, cz)) {
+                    if (isUnscoutedDanger(dim, ChunkCoordPacker.unpackCx(key), ChunkCoordPacker.unpackCz(key))) {
                         candidateKeys.add(key);
                     }
                 }
@@ -454,17 +480,14 @@ public final class ClientClusterCache {
             int startCx = ChunkCoordPacker.unpackCx(startKey);
             int startCz = ChunkCoordPacker.unpackCz(startKey);
             int minX = startCx, maxX = startCx, minZ = startCz, maxZ = startCz;
-
             Map<Byte, Integer> factionCounts = new HashMap<>();
 
             while (!queue.isEmpty()) {
                 long cur = queue.poll();
                 int curX = ChunkCoordPacker.unpackCx(cur);
                 int curZ = ChunkCoordPacker.unpackCz(cur);
-                minX = Math.min(minX, curX);
-                maxX = Math.max(maxX, curX);
-                minZ = Math.min(minZ, curZ);
-                maxZ = Math.max(maxZ, curZ);
+                minX = Math.min(minX, curX); maxX = Math.max(maxX, curX);
+                minZ = Math.min(minZ, curZ); maxZ = Math.max(maxZ, curZ);
 
                 AdventureClusterSyncPayload.FactionInfo curFi = getDominantFaction(dim, curX, curZ);
                 if (curFi != null && !curFi.isCivilization()) {
@@ -472,9 +495,7 @@ public final class ClientClusterCache {
                 }
 
                 for (int[] d : BRIDGING_OFFSETS) {
-                    int nx = curX + d[0];
-                    int nz = curZ + d[1];
-                    long nKey = ChunkCoordPacker.pack(nx, nz);
+                    long nKey = ChunkCoordPacker.pack(curX + d[0], curZ + d[1]);
                     if (!visited.contains(nKey) && candidateKeys.contains(nKey)) {
                         visited.add(nKey);
                         clusterKeys.add(nKey);
@@ -491,7 +512,6 @@ public final class ClientClusterCache {
                     bestFaction = FACTIONS.get(e.getKey());
                 }
             }
-
             clusters.add(new ZoneCluster(minX, maxX, minZ, maxZ, clusterKeys, bestFaction));
         }
 
@@ -504,42 +524,46 @@ public final class ClientClusterCache {
         if (dim == null) return null;
         if (isCivilizationChunk(dim, cx, cz)) return null;
 
-        // 1. 未勘明的未知危险冒险区：区域内的地图用纯黑底色表示，边框读取对应派系预设
+        double opacity = AdventureConfig.MAP_OVERLAY_OPACITY.get();
+
+        // 1. 未勘探冒险区：改用可配置柔和半透明暗幕（默认 0.45 保留地表地形轮廓）+ 清晰外边框
         if (isUnscoutedDanger(dim, cx, cz)) {
             AdventureClusterSyncPayload.FactionInfo dom = getDominantFaction(dim, cx, cz);
             String faction = (dom != null) ? dom.nameKey() : null;
             OverlayProfile profile = OverlayProfileRegistry.findProfile(dim, faction, 100.0);
             if (profile != null && !profile.showOnMinimap) return null;
 
-            int bgRgb = profile != null ? (profile.backgroundColor & 0x00FFFFFF) : 0x0A0608;
-            int borderRgb = profile != null ? (profile.borderColor & 0x00FFFFFF) : 0xE61919;
+            int bgRgb = profile != null ? (profile.backgroundColor & 0x00FFFFFF) : 0x100C12;
+            int borderRgb = (dom != null && (dom.colorRgb() & 0xFFFFFF) != 0)
+                    ? (dom.colorRgb() & 0xFFFFFF)
+                    : (profile != null ? (profile.borderColor & 0x00FFFFFF) : 0xE64A35);
 
-            // 100% 实心不透明黑底消去可视性
-            int cBg = CivilXaeroChunkBandHighlightSupport.argbToXaeroHighlight((0xFF << 24) | bgRgb);
-            int cBorder = CivilXaeroChunkBandHighlightSupport.argbToXaeroHighlight((0xFF << 24) | borderRgb);
+            int fillAlpha = Math.max(24, Math.min(255, (int) (opacity * 210)));
+            int borderAlpha = Math.max(80, Math.min(255, (int) (opacity * 255 + 60)));
 
-            // 内部区块无缝纯黑，只有外边缘才画边框
+            int cBg = CivilXaeroChunkBandHighlightSupport.argbToXaeroHighlight((fillAlpha << 24) | bgRgb);
+            int cBorder = CivilXaeroChunkBandHighlightSupport.argbToXaeroHighlight((borderAlpha << 24) | borderRgb);
+
             boolean northOuter = !isUnscoutedDanger(dim, cx, cz - 1);
             boolean eastOuter = !isUnscoutedDanger(dim, cx + 1, cz);
             boolean southOuter = !isUnscoutedDanger(dim, cx, cz + 1);
             boolean westOuter = !isUnscoutedDanger(dim, cx - 1, cz);
 
-            int[] colors = new int[5];
-            colors[0] = cBg;
-            colors[1] = northOuter ? cBorder : cBg;
-            colors[2] = eastOuter ? cBorder : cBg;
-            colors[3] = southOuter ? cBorder : cBg;
-            colors[4] = westOuter ? cBorder : cBg;
-            return colors;
+            return new int[]{
+                    cBg,
+                    northOuter ? cBorder : cBg,
+                    eastOuter ? cBorder : cBg,
+                    southOuter ? cBorder : cBg,
+                    westOuter ? cBorder : cBg
+            };
         }
 
-        // 2. 已勘明具体派系：渲染该派系的半透明专属代表色
+        // 2. 已勘明派系冒险区：柔和派系半透明色块 + 清晰轮廓边框
         AdventureClusterSyncPayload.FactionInfo dom = getDominantFaction(dim, cx, cz);
         if (dom != null && !dom.isCivilization()) {
             int rgb = dom.colorRgb() & 0x00FFFFFF;
-            double opacity = AdventureConfig.MAP_OVERLAY_OPACITY.get();
-            int fillAlpha = Math.max(0, Math.min(255, (int) (opacity * 0.40 * 255)));
-            int borderAlpha = Math.max(0, Math.min(255, (int) (opacity * 0.85 * 255)));
+            int fillAlpha = Math.max(20, Math.min(220, (int) (opacity * 155)));
+            int borderAlpha = Math.max(70, Math.min(255, (int) (opacity * 240 + 40)));
 
             int cBg = CivilXaeroChunkBandHighlightSupport.argbToXaeroHighlight((fillAlpha << 24) | rgb);
             int cBorder = CivilXaeroChunkBandHighlightSupport.argbToXaeroHighlight((borderAlpha << 24) | rgb);
@@ -549,13 +573,24 @@ public final class ClientClusterCache {
             boolean southOuter = !sameFaction(dim, cx, cz + 1, dom);
             boolean westOuter = !sameFaction(dim, cx - 1, cz, dom);
 
-            int[] colors = new int[5];
-            colors[0] = cBg;
-            colors[1] = northOuter ? cBorder : cBg;
-            colors[2] = eastOuter ? cBorder : cBg;
-            colors[3] = southOuter ? cBorder : cBg;
-            colors[4] = westOuter ? cBorder : cBg;
-            return colors;
+            return new int[]{
+                    cBg,
+                    northOuter ? cBorder : cBg,
+                    eastOuter ? cBorder : cBg,
+                    southOuter ? cBorder : cBg,
+                    westOuter ? cBorder : cBg
+            };
+        }
+
+        // 3. 世界终端共享情报层（柔和淡色区分于本地实时侦察）
+        WorldTerminalStorage.RecordedChunkIntel intel = getTerminalChunkIntel(dim, cx, cz);
+        if (intel != null) {
+            int rgb = intel.colorRgb() & 0x00FFFFFF;
+            int fillAlpha = Math.max(16, Math.min(140, (int) (opacity * 105)));
+            int borderAlpha = Math.max(50, Math.min(200, (int) (opacity * 175 + 20)));
+            int cBg = CivilXaeroChunkBandHighlightSupport.argbToXaeroHighlight((fillAlpha << 24) | rgb);
+            int cBorder = CivilXaeroChunkBandHighlightSupport.argbToXaeroHighlight((borderAlpha << 24) | rgb);
+            return new int[]{cBg, cBorder, cBorder, cBorder, cBorder};
         }
 
         return null;
@@ -574,19 +609,19 @@ public final class ClientClusterCache {
 
     public static Component getTooltip(ResourceLocation dim, int cx, int cz) {
         if (dim == null) return null;
+        if (isUnscoutedDanger(dim, cx, cz)) return null;
 
-        // 鼠标位于此区域内的白色提示与文字提示去掉
-        if (isUnscoutedDanger(dim, cx, cz)) {
-            return null;
-        }
-
-        // 已勘明派系的冒险区：高亮显示粗体派系名
         AdventureClusterSyncPayload.FactionInfo dom = getDominantFaction(dim, cx, cz);
         if (dom != null && !dom.isCivilization()) {
             return Component.translatable(dom.nameKey())
                     .withStyle(Style.EMPTY.withColor(dom.colorRgb()).withBold(true));
         }
 
+        WorldTerminalStorage.RecordedChunkIntel intel = getTerminalChunkIntel(dim, cx, cz);
+        if (intel != null) {
+            return Component.literal("[终端情报] " + intel.factionName() + " (第" + intel.recordedDay() + "天)")
+                    .withStyle(Style.EMPTY.withColor(intel.colorRgb()));
+        }
         return null;
     }
 
@@ -594,6 +629,10 @@ public final class ClientClusterCache {
         FACTIONS.clear();
         DIMENSION_DOMINANCE.clear();
         KNOWN_FACTION_MEMORY.clear();
+        DIMENSION_TOWN_PINS.clear();
+        TERMINAL_REVISION.clear();
+        TERMINAL_CHUNKS.clear();
+        TERMINAL_TOWNS.clear();
         SCOUTED_CHUNKS_BY_DIM.clear();
         REGION_SCOUT_REVISION.clear();
         DIMENSION_SYNC_REVISION.clear();

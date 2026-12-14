@@ -9,11 +9,12 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 攻城事件定义：解析自数据包 data/<ns>/adventure_siege_events/*.json
+ * 攻城与敌对城镇事件定义：解析自数据包 data/<ns>/adventure_siege_events/*.json
  */
 public class SiegeEventDefinition {
 
     private final ResourceLocation id;
+    private final JsonObject root;
     private final ResourceLocation factionId;
     private final List<JsonObject> triggers = new ArrayList<>();
     private final List<JsonObject> conditions = new ArrayList<>();
@@ -22,12 +23,13 @@ public class SiegeEventDefinition {
 
     public SiegeEventDefinition(ResourceLocation id, JsonObject root) {
         this.id = id;
-        this.factionId = root.has("faction") ? new ResourceLocation(root.get("faction").getAsString()) : null;
+        this.root = root != null ? root : new JsonObject();
+        this.factionId = this.root.has("faction") ? new ResourceLocation(this.root.get("faction").getAsString()) : null;
 
-        parseList(root, "triggers", triggers);
-        parseList(root, "conditions", conditions);
-        parseList(root, "probes", probes);
-        parseList(root, "actions", actions);
+        parseList(this.root, "triggers", triggers);
+        parseList(this.root, "conditions", conditions);
+        parseList(this.root, "probes", probes);
+        parseList(this.root, "actions", actions);
     }
 
     private void parseList(JsonObject root, String key, List<JsonObject> target) {
@@ -42,6 +44,7 @@ public class SiegeEventDefinition {
     }
 
     public ResourceLocation getId() { return id; }
+    public JsonObject getRoot() { return root; }
     public ResourceLocation getFactionId() { return factionId; }
     public List<JsonObject> getTriggers() { return triggers; }
     public List<JsonObject> getConditions() { return conditions; }

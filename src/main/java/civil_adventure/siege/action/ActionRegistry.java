@@ -4,7 +4,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * 动作注册中心：管理所有可用的动作积木碎片。
+ * 动作注册中心：管理所有可用的动作积木碎片（含原生 function 调用）。
  */
 public final class ActionRegistry {
 
@@ -18,6 +18,7 @@ public final class ActionRegistry {
         register(new ApplyEffectAction());
         register(new WeatherAction());
         register(new CommandAction());
+        register(new FunctionAction());
         register(new PlaceStructureAction());
         register(new KubeJSEventAction());
     }

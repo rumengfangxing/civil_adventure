@@ -3,6 +3,8 @@
   "color": "#D96B43",
   "min_dominance_score": 3.5,
   "structures": [
+    "minecraft:pillager_outpost",
+    "minecraft:mansion",
     "goety:black_assembly",
     "goety:blighted_shack",
     "goety:buried_ritual",
@@ -24,6 +26,10 @@
     "goetydelight:abandoned_camp",
     "goetydelight:ectoplasmic_melon_field"
   ],
+  "structure_scores": {
+    "minecraft:pillager_outpost": 550.0,
+    "minecraft:mansion": 1500.0
+  },
   "structure_base_score": 1200.0,
   "entity_whitelist": {
     "tags": [
@@ -52,6 +58,244 @@
       }
     ],
     "effects": []
+  },
+  "entity_buff_rules": [
+    {
+      "id": "illager_vindicator_frenzy",
+      "entity": "minecraft:vindicator",
+      "attributes": [
+        {
+          "attribute": "minecraft:generic.movement_speed",
+          "amount": 0.12,
+          "operation": 2
+        }
+      ],
+      "grant_tags": [
+        "civil_adventure:illager_vanguard"
+      ]
+    },
+    {
+      "id": "illager_evoker_focus",
+      "entity": "minecraft:evoker",
+      "attributes": [
+        {
+          "attribute": "minecraft:generic.max_health",
+          "amount": 0.25,
+          "operation": 2
+        }
+      ],
+      "effects": [
+        {
+          "effect": "minecraft:resistance",
+          "duration": 140,
+          "amplifier": 0
+        }
+      ],
+      "grant_tags": [
+        "civil_adventure:illager_caster"
+      ]
+    },
+    {
+      "id": "illager_ravager_juggernaut",
+      "entity": "minecraft:ravager",
+      "attributes": [
+        {
+          "attribute": "minecraft:generic.knockback_resistance",
+          "amount": 0.25,
+          "operation": 0
+        }
+      ]
+    }
+  ],
+  "anchors": {
+    "blocks": [
+      "minecraft:bell",
+      "minecraft:spawner"
+    ],
+    "entities": [
+      "minecraft:evoker"
+    ],
+    "scoreboard_tags": [
+      "civil_adventure:town_anchor"
+    ],
+    "scan_radius": 36
+  },
+  "town_tiers": [
+    0.0,
+    400.0,
+    1200.0,
+    2500.0
+  ],
+  "town_directions": [
+    {
+      "id": "warband",
+      "name": "掠夺战团",
+      "weight": 1.0,
+      "buffs": [
+        {
+          "id": "warband_assault",
+          "name": "战团强袭（攻击与移速提升）",
+          "min_tier": 1,
+          "target": "whitelisted",
+          "attributes": [
+            {
+              "attribute": "minecraft:generic.attack_damage",
+              "amount": 0.2,
+              "operation": 2
+            },
+            {
+              "attribute": "minecraft:generic.movement_speed",
+              "amount": 0.1,
+              "operation": 2
+            }
+          ],
+          "cost_item": "minecraft:amethyst_shard",
+          "cost_count": 4
+        },
+        {
+          "id": "warband_bloodlust",
+          "name": "狂热冲锋（力量与迅捷）",
+          "min_tier": 2,
+          "target": "whitelisted",
+          "effects": [
+            {
+              "effect": "minecraft:strength",
+              "duration": 160,
+              "amplifier": 0
+            },
+            {
+              "effect": "minecraft:speed",
+              "duration": 160,
+              "amplifier": 0
+            }
+          ],
+          "grant_tags": [
+            "civil_adventure:warband_elite"
+          ],
+          "cost_item": "minecraft:amethyst_shard",
+          "cost_count": 8
+        }
+      ],
+      "events": [
+        "civil_adventure:illager_suppressor_counter",
+        "civil_adventure:illager_retaliation_raid"
+      ]
+    },
+    {
+      "id": "bastion",
+      "name": "铁壁堡垒",
+      "weight": 1.0,
+      "buffs": [
+        {
+          "id": "bastion_bulwark",
+          "name": "堡垒护甲（护甲与最大生命提升）",
+          "min_tier": 1,
+          "target": "whitelisted",
+          "attributes": [
+            {
+              "attribute": "minecraft:generic.armor",
+              "amount": 4.0,
+              "operation": 0
+            },
+            {
+              "attribute": "minecraft:generic.max_health",
+              "amount": 0.2,
+              "operation": 2
+            }
+          ],
+          "cost_item": "minecraft:amethyst_shard",
+          "cost_count": 4
+        },
+        {
+          "id": "bastion_aegis",
+          "name": "铁壁抗性（抗性提升与防火）",
+          "min_tier": 2,
+          "target": "whitelisted",
+          "effects": [
+            {
+              "effect": "minecraft:resistance",
+              "duration": 160,
+              "amplifier": 0
+            },
+            {
+              "effect": "minecraft:fire_resistance",
+              "duration": 160,
+              "amplifier": 0
+            }
+          ],
+          "grant_tags": [
+            "civil_adventure:bastion_guard"
+          ],
+          "cost_item": "minecraft:amethyst_shard",
+          "cost_count": 8
+        }
+      ],
+      "events": [
+        "civil_adventure:illager_suppressor_counter"
+      ]
+    }
+  ],
+  "town_score_triggers": [
+    {
+      "entity": "minecraft:villager",
+      "op": "+",
+      "value": 60.0,
+      "radius": 128.0
+    },
+    {
+      "entity": "minecraft:iron_golem",
+      "op": "+",
+      "value": 120.0,
+      "radius": 128.0
+    },
+    {
+      "entity": "minecraft:player",
+      "op": "+",
+      "value": 150.0,
+      "radius": 128.0
+    },
+    {
+      "entity": "minecraft:evoker",
+      "op": "-",
+      "value": 120.0,
+      "radius": 128.0
+    },
+    {
+      "entity": "minecraft:ravager",
+      "op": "-",
+      "value": 100.0,
+      "radius": 128.0
+    }
+  ],
+  "town_notifications": {
+    "api_structure": {
+      "title": "§c【敌对据点落成】{town_name}",
+      "subtitle": "§6灾厄前哨已构筑完成 · 发展方向：{direction}",
+      "color": "#D96B43",
+      "sound": "minecraft:event.raid.horn",
+      "duration_ticks": 120
+    },
+    "natural_structure": {
+      "title": "§c【发现灾厄据点】{town_name}",
+      "subtitle": "§6侦测到自然生成的敌对城镇 · 发展方向：{direction}",
+      "color": "#D96B43",
+      "sound": "minecraft:event.raid.horn",
+      "duration_ticks": 100
+    },
+    "direct_api": {
+      "title": "§4【灾厄旗帜升起】{town_name}",
+      "subtitle": "§6敌对城镇已在此地确立 · 发展方向：{direction}",
+      "color": "#B83B2A",
+      "sound": "minecraft:event.raid.horn",
+      "duration_ticks": 110
+    },
+    "collapsed": {
+      "title": "§a【敌对城镇瓦解】{town_name}",
+      "subtitle": "§7所有核心锚点已被拔除，该据点失去维持能力",
+      "color": "#4CAF50",
+      "sound": "minecraft:ui.toast.challenge_complete",
+      "duration_ticks": 100
+    }
   },
   "dominance_broadcast": {
     "title": "§c【该地区已易主】",

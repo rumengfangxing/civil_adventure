@@ -1,5 +1,6 @@
 package civil_adventure.siege;
 
+import civil_adventure.cluster.MacroCluster;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -14,7 +15,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * 维度级敌对城镇持久化存储（SavedData）。
- * 记录已确立的活跃敌对城镇与历史已攻克数量，重启存档不丢失。
+ * 记录已确立的活跃敌对城镇与历史已攻克数量，支持按聚类多钉查询、按名称/半径查询。
  */
 public class HostileTownStorage extends SavedData {
 
@@ -70,6 +71,14 @@ public class HostileTownStorage extends SavedData {
         setDirty();
     }
 
+    public synchronized HostileTownRecord removeTown(UUID id) {
+        HostileTownRecord removed = activeTowns.remove(id);
+        if (removed != null) {
+            setDirty();
+        }
+        return removed;
+    }
+
     public synchronized HostileTownRecord markConquered(UUID id) {
         HostileTownRecord removed = activeTowns.remove(id);
         if (removed != null) {
@@ -83,12 +92,51 @@ public class HostileTownStorage extends SavedData {
         return activeTowns.get(id);
     }
 
+    public HostileTownRecord findByName(String name) {
+        if (name == null || name.isEmpty()) return null;
+        for (HostileTownRecord rec : activeTowns.values()) {
+            if (rec.name().equalsIgnoreCase(name)) return rec;
+        }
+        return null;
+    }
+
     public Collection<HostileTownRecord> getActiveTowns() {
         return Collections.unmodifiableCollection(activeTowns.values());
     }
 
     public int getConqueredCount() {
         return conqueredCount;
+    }
+
+    /**
+     * 获取钉在指定宏观冒险区聚类上的所有同派系敌对城镇（支持连片冒险区多钉同时生效）。
+     */
+    public List<HostileTownRecord> getTownsInCluster(MacroCluster cluster, ResourceLocation factionId) {
+        if (cluster == null || factionId == null || activeTowns.isEmpty()) return List.of();
+        List<HostileTownRecord> result = new ArrayList<>();
+        for (HostileTownRecord rec : activeTowns.values()) {
+            if (!rec.factionId().equals(factionId)) continue;
+            if (cluster.containsBlock(rec.epicenter())) {
+                result.add(rec);
+            }
+        }
+        return result;
+    }
+
+    /**
+     * 获取指定坐标半径范围内的所有活跃敌对城镇（供压制器侦测与死亡计分使用）。
+     */
+    public List<HostileTownRecord> getTownsNear(BlockPos pos, double radiusBlocks) {
+        if (pos == null || activeTowns.isEmpty()) return List.of();
+        double r2 = radiusBlocks * radiusBlocks;
+        List<HostileTownRecord> result = new ArrayList<>();
+        for (HostileTownRecord rec : activeTowns.values()) {
+            if (rec.epicenter().distSqr(pos) <= r2) {
+                result.add(rec);
+            }
+        }
+        result.sort(Comparator.comparingDouble(r -> r.epicenter().distSqr(pos)));
+        return result;
     }
 
     /**

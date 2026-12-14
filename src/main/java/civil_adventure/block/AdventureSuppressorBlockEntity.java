@@ -2,12 +2,29 @@ package civil_adventure.block;
 
 import civil_adventure.CivilAdventureMod;
 import civil_adventure.config.AdventureConfig;
-import civil_adventure.score.AdventureScoreService;
+import civil_adventure.faction.FactionDefinition;
+import civil_adventure.faction.FactionRegistry;
+import civil_adventure.faction.TownBuffEntry;
+import civil_adventure.faction.TownDirectionDef;
+import civil_adventure.network.SuppressorOpenScreenPayload;
+import civil_adventure.siege.HostileTownRecord;
+import civil_adventure.siege.HostileTownStorage;
+import civil_adventure.siege.TownEventManager;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.StringTag;
+import net.minecraft.nbt.Tag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraftforge.network.PacketDistributor;
 import software.bernie.geckolib.animatable.GeoBlockEntity;
 import software.bernie.geckolib.core.animatable.instance.AnimatableInstanceCache;
 import software.bernie.geckolib.core.animation.AnimatableManager;
@@ -16,254 +33,333 @@ import software.bernie.geckolib.core.animation.AnimationState;
 import software.bernie.geckolib.core.animation.RawAnimation;
 import software.bernie.geckolib.core.object.PlayState;
 
-import java.util.HashMap;
-import java.util.Map;
+import java.util.*;
 
 /**
- * 冒险区压制方块实体（GeckoLib 动画）。
+ * 战术干扰塔式冒险区压制核心方块实体（GeckoLib 动画）：
+ * - 侦测周边敌对城镇、锚点余量与激活的城镇增幅条目；
+ * - 由玩家在 UI 中自选镇压条目 + 封锁蔓延开关，按效果一次性扣除消耗品（时间仅作调谐启动过程，启动后持久维持）；
+ * - 启动/切换目标时向受影响敌对城镇发射 suppressor_active 干扰反制事件触发器。
+ *
  * 状态机：
- * - 停用 → idle（待机）
- * - 启用未完全压制 → overload（超负荷，快速旋转）
- * - 启用已完全压制 → running（运转，慢速旋转）
- * - 停用→启用 → start 过渡后保持 overload/running
- * - 启用→停用 → close 过渡后保持 idle
+ * - 0 (IDLE)   → idle 动画
+ * - 1 (TUNING) → start 过渡后进入 overload（调谐启动中）
+ * - 2 (ACTIVE) → running（稳定干扰维持中）
  */
 public class AdventureSuppressorBlockEntity extends BlockEntity implements GeoBlockEntity {
+
+    public static final int MODE_IDLE = 0;
+    public static final int MODE_TUNING = 1;
+    public static final int MODE_ACTIVE = 2;
 
     private final AnimatableInstanceCache cache =
         new software.bernie.geckolib.core.animatable.instance.InstancedAnimatableInstanceCache(this);
 
-    /** 剩余生效 tick（0 = 无时间） */
-    private int timerTicks = 0;
-    /** 距离下次压制动作的 tick（初始为 100 ticks，防止玩家通过快速放置/拆卸刷压制脉冲 M-03） */
-    private int suppressCooldown = 100;
-    /** 累积脉冲计数：驱动由内向外的同心圆波前扩散（阵地持久战 1~2 分钟） */
-    private int pulseCount = 0;
-    /** 本方块贡献的压制量（压缩区块坐标 long → 派系压制数组），用于释放回弹 */
-    private final Map<Long, float[]> localSuppression = new HashMap<>();
-    /** 客户端同步：本方块当前是否在压制冒险区分数（localSuppression 非空） */
-    private boolean suppressing = false;
-    /** 区域威胁是否已被完全压制（无剩余未压制危险分，驱动 RUNNING 动画与比较器 15 信号） */
-    private boolean fullySuppressed = false;
-    /** 状态防抖计数器：防止边界威胁轻微波动导致 OVERLOAD 与 RUNNING 频繁瞬切抽搐 */
-    private int statusStabilityCounter = 0;
+    private int mode = MODE_IDLE;
+    private int tuningTicksRemaining = 0;
+    private int tuningTotalTicks = 100;
+    private final Set<String> selectedBuffIds = new LinkedHashSet<>();
+    private boolean blockSpread = false;
 
-    // 动画状态（上次设置的动画目标，null = 未初始化）
     private AnimTarget animTarget = null;
-
-    /** 动画目标状态 */
     private enum AnimTarget { IDLE, OVERLOAD, RUNNING }
-
-    /** 上次红石信号状态（用于检测信号变化） */
-    private boolean lastPowered = false;
-    private boolean poweredInitialized = false;
 
     public AdventureSuppressorBlockEntity(BlockPos pos, BlockState state) {
         super(CivilAdventureMod.SUPPRESSOR_BLOCK_ENTITY.get(), pos, state);
     }
 
-    /** 服务端 tick */
+    public int getRadiusBlocks() {
+        return Math.max(16, AdventureConfig.SUPPRESS_RADIUS.get() * 16);
+    }
+
+    public int getMode() { return mode; }
+    public boolean isActive() { return mode == MODE_ACTIVE; }
+    public boolean isTuning() { return mode == MODE_TUNING; }
+    public boolean isZoneFullySuppressed() { return mode == MODE_ACTIVE; }
+    public boolean isBlockSpread() { return blockSpread; }
+    public Set<String> getSelectedBuffIds() { return Collections.unmodifiableSet(selectedBuffIds); }
+
     public void serverTick() {
-        if (level == null || level.isClientSide) return;
-
-        boolean enabled = getBlockState().hasProperty(AdventureSuppressorBlock.ENABLED)
-            && getBlockState().getValue(AdventureSuppressorBlock.ENABLED);
-
-        // [修复 V3-C02] 停用 → 仅在尚有未释放状态时执行一次释放，杜绝待机态每秒 20 次空转调用
-        if (!enabled) {
-            if (!localSuppression.isEmpty() || pulseCount > 0 || suppressing || fullySuppressed) {
-                releaseSuppression();
-            }
-            return;
-        }
-        if (timerTicks <= 0) {
-            BlockState state = getBlockState();
-            if (state.hasProperty(AdventureSuppressorBlock.ENABLED) && state.getValue(AdventureSuppressorBlock.ENABLED)) {
-                level.setBlockAndUpdate(worldPosition, state.setValue(AdventureSuppressorBlock.ENABLED, false));
-            }
-            releaseSuppression();
-            setChanged();
-            return;
-        }
-
-        // [修复 V3-C02] 存档重载后首帧同步恢复安全泡注册，若服务端重启导致压制账目已空则同步归零 pulseCount
-        if (level instanceof ServerLevel serverLevel) {
-            AdventureScoreService svc = CivilAdventureMod.getScoreService();
-            if (svc != null && pulseCount > 0 && localSuppression.isEmpty()
-                    && !svc.hasActiveSuppressionNear(serverLevel.dimension().location(), worldPosition)) {
-                pulseCount = 0;
-            }
-            if (svc != null && pulseCount > 0) {
-                svc.registerActiveSuppressor(serverLevel.dimension().location(), worldPosition, getWaveRadius());
-            }
-        }
-
-        timerTicks--;
-
-        if (--suppressCooldown <= 0) {
-            applySuppression();
-            suppressCooldown = AdventureConfig.SUPPRESS_INTERVAL.get();
-        }
-
-        if (timerTicks <= 0) {
-            // 计时归零 → 自动停用 + 释放压制
-            BlockState state = getBlockState();
-            if (state.hasProperty(AdventureSuppressorBlock.ENABLED)) {
-                level.setBlockAndUpdate(worldPosition,
-                    state.setValue(AdventureSuppressorBlock.ENABLED, false));
-            }
-            releaseSuppression();
-            setChanged();
-        }
-    }
-
-    public float getWaveRadius() {
-        int maxRadius = AdventureConfig.SUPPRESS_RADIUS.get();
-        // 阵地持久战波前扩散节奏：每 4 次脉冲（约 20 秒）推开 1 个区块半径，约 70~90 秒达满级半径
-        return Math.min((float) maxRadius, 0.5f + (pulseCount / 4.0f));
-    }
-
-    /** 累积压制：全额并发削减一切非文明、非白名单派系（突击前哨站波前模型） */
-    private void applySuppression() {
         if (!(level instanceof ServerLevel serverLevel)) return;
 
-        AdventureScoreService svc = CivilAdventureMod.getScoreService();
-        if (svc == null) return;
-
-        // [修复 V3-C01] 若该位置有正在倒灌的 DecayWave，中断倒灌并将其剩余压制账单与波前进度无缝接管回本实体！
-        AdventureScoreService.DecayWave cancelledWave = svc.cancelGracefulDecay(serverLevel, worldPosition);
-        if (cancelledWave != null) {
-            cancelledWave.remainingSuppression.forEach((key, arr) -> {
-                localSuppression.merge(key, arr, (oldArr, newArr) -> {
-                    float[] merged = new float[Math.max(oldArr.length, newArr.length)];
-                    for (int i = 0; i < merged.length; i++) {
-                        merged[i] = (i < oldArr.length ? oldArr[i] : 0.0f) + (i < newArr.length ? newArr[i] : 0.0f);
-                    }
-                    return merged;
-                });
-            });
-            int recoveredPulses = Math.max(0, (int) Math.round((cancelledWave.currentRadius - 0.5f) * 4.0f));
-            this.pulseCount = Math.max(this.pulseCount, recoveredPulses);
+        if (mode == MODE_IDLE) {
+            return;
         }
 
-        pulseCount++;
-        float waveRadius = getWaveRadius();
-        int maxRadius = AdventureConfig.SUPPRESS_RADIUS.get();
-        double percent = AdventureConfig.SUPPRESS_PERCENT.get();
-        double fixed = AdventureConfig.SUPPRESS_FIXED.get();
-
-        svc.registerActiveSuppressor(serverLevel.dimension().location(), worldPosition, waveRadius);
-
-        Map<Long, float[]> added = svc.suppressRegionConcurrently(serverLevel, worldPosition, maxRadius, waveRadius, percent, fixed);
-        added.forEach((key, arr) -> {
-            localSuppression.merge(key, arr, (oldArr, newArr) -> {
-                float[] merged = new float[Math.max(oldArr.length, newArr.length)];
-                for (int i = 0; i < merged.length; i++) {
-                    merged[i] = (i < oldArr.length ? oldArr[i] : 0.0f) + (i < newArr.length ? newArr[i] : 0.0f);
-                }
-                return merged;
-            });
-        });
-
-        // 压制脉冲后，动态判定半径内是否已肃清全部威胁（含纯结构与方块分）
-        // 只有波前完全推至最大半径且全域已无残留威胁，才判定为全域肃清 (RUNNING + 比较器 15 信号)
-        boolean hasRemainingThreat = svc.hasRemainingThreatInRadius(serverLevel, worldPosition, maxRadius);
-        boolean desiredFullySuppressed = (waveRadius >= maxRadius) && !hasRemainingThreat;
-        if (desiredFullySuppressed != fullySuppressed) {
-            // 需要连续 2 次脉冲确认才切换状态，防止临界线轻微波动导致动画剧烈重置
-            if (++statusStabilityCounter >= 2) {
-                statusStabilityCounter = 0;
-                updateSuppressionStatus(desiredFullySuppressed);
+        if (mode == MODE_TUNING) {
+            if (--tuningTicksRemaining <= 0) {
+                tuningTicksRemaining = 0;
+                mode = MODE_ACTIVE;
+                syncJammerRegistry(serverLevel);
+                setBlockEnabled(serverLevel, true);
+                syncToClients(serverLevel);
+                emitInterferenceEvents(serverLevel);
             }
-        } else {
-            statusStabilityCounter = 0;
+            return;
         }
 
-        if (!added.isEmpty()) {
-            CivilAdventureMod.LOGGER.debug("[civil_adventure][Step 7/Suppression] 压制核心 ({}, {}, {}) 执行脉冲 #{} (波前半径 {}/{})，累计压制影响区块: {}",
-                    worldPosition.getX(), worldPosition.getY(), worldPosition.getZ(),
-                    pulseCount, String.format("%.2f", waveRadius), maxRadius, localSuppression.size());
+        // MODE_ACTIVE：确保重启存档后干扰场持续在线
+        if (serverLevel.getGameTime() % 60 == 0) {
+            syncJammerRegistry(serverLevel);
         }
-    }
-
-    /** 释放本方块贡献的所有压制（优雅倒灌回弹） */
-    public void releaseSuppression() {
-        if (level == null || level.isClientSide) return;
-        AdventureScoreService svc = CivilAdventureMod.getScoreService();
-        if (svc != null && level instanceof ServerLevel serverLevel) {
-            svc.unregisterActiveSuppressor(serverLevel.dimension().location(), worldPosition);
-            if (!localSuppression.isEmpty()) {
-                CivilAdventureMod.LOGGER.info("[civil_adventure][Step 7/Suppression] 压制核心 ({}, {}, {}) 释放压制波，启动平滑倒灌回弹 ({} 个区块)",
-                        worldPosition.getX(), worldPosition.getY(), worldPosition.getZ(), localSuppression.size());
-                svc.startGracefulDecay(serverLevel, worldPosition, localSuppression, getWaveRadius());
-            }
-        }
-        // 无论如何清除本地待发状态
-        localSuppression.clear();
-        pulseCount = 0;
-        updateSuppressionStatus(false);
-    }
-
-    /** 压制状态变化 → 保存 + 推送客户端（动画 running/overload 判定依据）与红石更新 */
-    private void updateSuppressionStatus(boolean newFullySuppressed) {
-        boolean was = this.fullySuppressed;
-        this.fullySuppressed = newFullySuppressed;
-        this.suppressing = newFullySuppressed || !localSuppression.isEmpty();
-        if (was == newFullySuppressed) return;
-        setChanged();
-        if (level != null) {
-            level.updateNeighbourForOutputSignal(worldPosition, getBlockState().getBlock());
-            if (level instanceof ServerLevel serverLevel) {
-                net.minecraftforge.network.PacketDistributor.TRACKING_CHUNK
-                    .with(() -> serverLevel.getChunkAt(worldPosition))
-                    .send(net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket.create(this));
-            }
-        }
-    }
-
-    /** 附加时间（供外部机制调用） */
-    public void addTime(int ticks) {
-        this.timerTicks += ticks;
-        setChanged();
-    }
-
-    public boolean isActive() {
-        return timerTicks > 0;
-    }
-
-    public int getRemainingTicks() {
-        return Math.max(0, timerTicks);
     }
 
     /**
-     * 区域内冒险分是否已被完全压制。
-     * 服务端/客户端统一以 fullySuppressed 为准。
+     * 玩家在界面中确认配置：校验并一次性扣除对应消耗品，进入调谐启动过程。
      */
-    public boolean isZoneFullySuppressed() {
-        return fullySuppressed;
+    public void applyPlayerConfiguration(ServerPlayer player, List<String> newSelectedBuffs, boolean newBlockSpread, boolean activate) {
+        if (!(level instanceof ServerLevel serverLevel)) return;
+
+        if (!activate) {
+            shutdownJammer();
+            player.displayClientMessage(Component.literal("§e[压制核心] 已停止干扰场运行"), true);
+            openScreenFor(player);
+            return;
+        }
+
+        Set<String> cleaned = new LinkedHashSet<>();
+        if (newSelectedBuffs != null) {
+            for (String s : newSelectedBuffs) {
+                if (s != null && !s.isBlank()) cleaned.add(s.trim());
+            }
+        }
+
+        if (cleaned.isEmpty() && !newBlockSpread) {
+            player.displayClientMessage(Component.literal("§c[压制核心] 请至少勾选 1 项要镇压的城镇增益或开启封锁蔓延"), true);
+            return;
+        }
+
+        // 计算按效果结算的消耗品清单
+        Map<Item, Integer> costMap = computeCostItems(serverLevel, cleaned, newBlockSpread);
+        if (!player.getAbilities().instabuild) {
+            for (Map.Entry<Item, Integer> e : costMap.entrySet()) {
+                int need = e.getValue();
+                if (need <= 0) continue;
+                int have = countItemInInventory(player, e.getKey());
+                if (have < need) {
+                    String itemName = e.getKey().getDescription().getString();
+                    player.displayClientMessage(Component.literal(
+                            "§c[压制核心] 消耗品不足：需要 " + itemName + " x" + need + "（当前持有 " + have + "）"), true);
+                    return;
+                }
+            }
+            // 扣除消耗品
+            for (Map.Entry<Item, Integer> e : costMap.entrySet()) {
+                consumeItemFromInventory(player, e.getKey(), e.getValue());
+            }
+        }
+
+        selectedBuffIds.clear();
+        selectedBuffIds.addAll(cleaned);
+        this.blockSpread = newBlockSpread;
+        this.tuningTotalTicks = Math.max(20, AdventureConfig.SUPPRESSOR_TUNING_TICKS.get());
+        this.tuningTicksRemaining = this.tuningTotalTicks;
+        this.mode = MODE_TUNING;
+
+        setBlockEnabled(serverLevel, true);
+        syncToClients(serverLevel);
+        emitInterferenceEvents(serverLevel);
+
+        player.displayClientMessage(Component.literal(
+                String.format("§b[压制核心] 正在调谐干扰频段（%.1f 秒后锁定 %d 项增益%s）",
+                        tuningTotalTicks / 20.0, selectedBuffIds.size(), blockSpread ? " + 封锁蔓延" : "")), true);
+        openScreenFor(player);
+    }
+
+    public void shutdownJammer() {
+        this.mode = MODE_IDLE;
+        this.tuningTicksRemaining = 0;
+        if (level instanceof ServerLevel serverLevel) {
+            SuppressorRegistry.unregister(serverLevel, worldPosition);
+            setBlockEnabled(serverLevel, false);
+            syncToClients(serverLevel);
+        }
+    }
+
+    public void releaseSuppression() {
+        shutdownJammer();
+    }
+
+    private void syncJammerRegistry(ServerLevel serverLevel) {
+        if (mode == MODE_ACTIVE) {
+            SuppressorRegistry.register(serverLevel, worldPosition, getRadiusBlocks(), selectedBuffIds, blockSpread);
+        } else {
+            SuppressorRegistry.unregister(serverLevel, worldPosition);
+        }
+    }
+
+    private void emitInterferenceEvents(ServerLevel serverLevel) {
+        List<HostileTownRecord> nearby = HostileTownStorage.get(serverLevel).getTownsNear(worldPosition, getRadiusBlocks());
+        for (HostileTownRecord town : nearby) {
+            TownEventManager.trigger(serverLevel, town, "suppressor_active", "suppressor_pos", worldPosition, selectedBuffIds.size());
+        }
+    }
+
+    /**
+     * 扫描周边敌对城镇与激活增幅，向玩家发送打开战术 UI 数据包。
+     */
+    public void openScreenFor(ServerPlayer player) {
+        if (!(level instanceof ServerLevel serverLevel)) return;
+        int radius = getRadiusBlocks();
+        String defaultCostItem = AdventureConfig.SUPPRESSOR_COST_ITEM.get();
+        int defaultBuffCost = AdventureConfig.SUPPRESSOR_BUFF_COST.get();
+        int spreadCost = AdventureConfig.SUPPRESSOR_SPREAD_COST.get();
+
+        List<HostileTownRecord> nearby = HostileTownStorage.get(serverLevel).getTownsNear(worldPosition, radius);
+        List<SuppressorOpenScreenPayload.DetectedTownInfo> townInfos = new ArrayList<>();
+
+        for (HostileTownRecord town : nearby) {
+            FactionDefinition fac = FactionRegistry.getById(town.factionId());
+            String facName = fac != null ? fac.getDisplayName() : town.factionId().getPath();
+            int color = fac != null ? fac.colorRgb() : 0xE53935;
+            TownDirectionDef dir = fac != null ? fac.getTownDirection(town.directionId()) : null;
+            String dirName = dir != null ? dir.displayName() : (town.directionId().isEmpty() ? "未特化" : town.directionId());
+            int dist = (int) Math.round(Math.sqrt(town.epicenter().distSqr(worldPosition)));
+
+            List<SuppressorOpenScreenPayload.DetectedBuffInfo> buffInfos = new ArrayList<>();
+            if (dir != null) {
+                for (TownBuffEntry entry : dir.getBuffsForTier(town.tier())) {
+                    String cItem = (entry.costItem() != null && !entry.costItem().isEmpty()) ? entry.costItem() : defaultCostItem;
+                    int cCount = entry.costCount() > 0 ? entry.costCount() : defaultBuffCost;
+                    buffInfos.add(new SuppressorOpenScreenPayload.DetectedBuffInfo(
+                            entry.id(), entry.displayName(), entry.minTier(), cItem, cCount
+                    ));
+                }
+            }
+
+            townInfos.add(new SuppressorOpenScreenPayload.DetectedTownInfo(
+                    town.name(), facName, color, town.tier(), dirName,
+                    town.anchors().size(), town.anchorlessManaged(), dist, buffInfos
+            ));
+        }
+
+        int prog = (mode == MODE_TUNING) ? Math.max(0, tuningTotalTicks - tuningTicksRemaining) : (mode == MODE_ACTIVE ? tuningTotalTicks : 0);
+        SuppressorOpenScreenPayload pkt = new SuppressorOpenScreenPayload(
+                worldPosition, mode, prog, tuningTotalTicks, radius, blockSpread,
+                defaultCostItem, spreadCost, new ArrayList<>(selectedBuffIds), townInfos
+        );
+        CivilAdventureMod.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), pkt);
+    }
+
+    /**
+     * 潜行右键快捷实时战术播报。
+     */
+    public void sendQuickReport(ServerPlayer player) {
+        if (!(level instanceof ServerLevel serverLevel)) return;
+        List<HostileTownRecord> nearby = HostileTownStorage.get(serverLevel).getTownsNear(worldPosition, getRadiusBlocks());
+        String stateStr = switch (mode) {
+            case MODE_TUNING -> "§e调谐启动中 (" + (tuningTicksRemaining / 20) + "s)";
+            case MODE_ACTIVE -> "§a稳定干扰中 (镇压 " + selectedBuffIds.size() + " 项" + (blockSpread ? " + 封锁蔓延" : "") + ")";
+            default -> "§7待机";
+        };
+        player.sendSystemMessage(Component.literal("§b[压制核心侦测播报] §f状态: " + stateStr + " §7| 半径: " + getRadiusBlocks() + "m"));
+        if (nearby.isEmpty()) {
+            player.sendSystemMessage(Component.literal("§7  - 扫描半径内未侦测到活跃敌对城镇。"));
+            return;
+        }
+        for (HostileTownRecord town : nearby) {
+            int dist = (int) Math.round(Math.sqrt(town.epicenter().distSqr(worldPosition)));
+            String anchorText = town.anchorlessManaged() ? "API托管" : ("剩余锚点 " + town.anchors().size());
+            player.sendSystemMessage(Component.literal(String.format(
+                    "§c  - %s §7[Tier %d | 方向: %s | %s | 距离 %dm]",
+                    town.name(), town.tier(), town.directionId().isEmpty() ? "默认" : town.directionId(), anchorText, dist
+            )));
+        }
+    }
+
+    private Map<Item, Integer> computeCostItems(ServerLevel serverLevel, Set<String> chosenBuffIds, boolean spread) {
+        Map<Item, Integer> costs = new LinkedHashMap<>();
+        Item defaultItem = resolveItem(AdventureConfig.SUPPRESSOR_COST_ITEM.get());
+        int defaultBuffCost = AdventureConfig.SUPPRESSOR_BUFF_COST.get();
+        int spreadCost = AdventureConfig.SUPPRESSOR_SPREAD_COST.get();
+
+        // 从周边城镇收集 buff 自定义消耗映射
+        Map<String, TownBuffEntry> buffLookup = new HashMap<>();
+        for (HostileTownRecord town : HostileTownStorage.get(serverLevel).getTownsNear(worldPosition, getRadiusBlocks())) {
+            FactionDefinition fac = FactionRegistry.getById(town.factionId());
+            if (fac == null) continue;
+            TownDirectionDef dir = fac.getTownDirection(town.directionId());
+            if (dir == null) continue;
+            for (TownBuffEntry b : dir.getBuffsForTier(town.tier())) {
+                buffLookup.putIfAbsent(b.id(), b);
+            }
+        }
+
+        for (String id : chosenBuffIds) {
+            TownBuffEntry entry = buffLookup.get(id);
+            Item item = (entry != null && entry.costItem() != null && !entry.costItem().isEmpty())
+                    ? resolveItem(entry.costItem()) : defaultItem;
+            int cnt = (entry != null && entry.costCount() > 0) ? entry.costCount() : defaultBuffCost;
+            if (item != null && cnt > 0) {
+                costs.merge(item, cnt, Integer::sum);
+            }
+        }
+        if (spread && defaultItem != null && spreadCost > 0) {
+            costs.merge(defaultItem, spreadCost, Integer::sum);
+        }
+        return costs;
+    }
+
+    private static Item resolveItem(String itemId) {
+        if (itemId == null || itemId.isBlank()) return null;
+        ResourceLocation loc = ResourceLocation.tryParse(itemId.trim());
+        if (loc == null || !BuiltInRegistries.ITEM.containsKey(loc)) return null;
+        return BuiltInRegistries.ITEM.get(loc);
+    }
+
+    private static int countItemInInventory(ServerPlayer player, Item item) {
+        int total = 0;
+        var inv = player.getInventory();
+        for (int i = 0; i < inv.getContainerSize(); i++) {
+            ItemStack st = inv.getItem(i);
+            if (st.is(item)) total += st.getCount();
+        }
+        return total;
+    }
+
+    private static void consumeItemFromInventory(ServerPlayer player, Item item, int count) {
+        int remaining = count;
+        var inv = player.getInventory();
+        for (int i = 0; i < inv.getContainerSize() && remaining > 0; i++) {
+            ItemStack st = inv.getItem(i);
+            if (st.is(item)) {
+                int take = Math.min(remaining, st.getCount());
+                st.shrink(take);
+                remaining -= take;
+            }
+        }
+    }
+
+    private void setBlockEnabled(ServerLevel serverLevel, boolean enabled) {
+        BlockState state = getBlockState();
+        if (state.hasProperty(AdventureSuppressorBlock.ENABLED) && state.getValue(AdventureSuppressorBlock.ENABLED) != enabled) {
+            serverLevel.setBlockAndUpdate(worldPosition, state.setValue(AdventureSuppressorBlock.ENABLED, enabled));
+        }
+    }
+
+    private void syncToClients(ServerLevel serverLevel) {
+        setChanged();
+        serverLevel.updateNeighbourForOutputSignal(worldPosition, getBlockState().getBlock());
+        PacketDistributor.TRACKING_CHUNK
+                .with(() -> serverLevel.getChunkAt(worldPosition))
+                .send(net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket.create(this));
     }
 
     // ── GeckoLib 动画 ──────────────────────────────────
 
     @Override
     public void registerControllers(AnimatableManager.ControllerRegistrar controllers) {
-        // transition 6 ticks (0.3s)：柔性插值过渡，消除状态切换时的瞬切与抽搐
         controllers.add(new AnimationController<>(this, "controller", 6, this::animPredicate));
     }
 
     private PlayState animPredicate(AnimationState<AdventureSuppressorBlockEntity> state) {
-        boolean enabled = getBlockState().hasProperty(AdventureSuppressorBlock.ENABLED)
-            && getBlockState().getValue(AdventureSuppressorBlock.ENABLED);
-        boolean running = isZoneFullySuppressed();
-
         AnimationController<AdventureSuppressorBlockEntity> controller = state.getController();
+        AnimTarget target = switch (mode) {
+            case MODE_TUNING -> AnimTarget.OVERLOAD;
+            case MODE_ACTIVE -> AnimTarget.RUNNING;
+            default -> AnimTarget.IDLE;
+        };
 
-        // 计算目标状态
-        AnimTarget target = !enabled ? AnimTarget.IDLE
-            : (running ? AnimTarget.RUNNING : AnimTarget.OVERLOAD);
-
-        // 目标未变化时不要重新设置动画，否则每次谓词调用都会把时间轴跳回起点导致抽搐；
-        // 仅当动画意外停止时直接回到目标循环（不做过渡）
         if (target == animTarget) {
             if (controller.getAnimationState() != AnimationController.State.STOPPED) return PlayState.CONTINUE;
             controller.setAnimation(loopAnimation(target));
@@ -272,24 +368,14 @@ public class AdventureSuppressorBlockEntity extends BlockEntity implements GeoBl
 
         AnimTarget from = animTarget;
         animTarget = target;
-        CivilAdventureMod.LOGGER.debug("[anim] {} → {} (enabled={} running={} localSupp={})",
-            from, target, enabled, running, localSuppression.size());
 
         if (from == null) {
-            // 首次：直接进入目标循环
             controller.setAnimation(loopAnimation(target));
         } else if (from == AnimTarget.IDLE) {
-            // (1)停用→(2)启用：start 播放一次，随后进入目标循环
-            controller.setAnimation(RawAnimation.begin()
-                .thenPlay("start")
-                .thenLoop(animationName(target)));
+            controller.setAnimation(RawAnimation.begin().thenPlay("start").thenLoop(animationName(target)));
         } else if (target == AnimTarget.IDLE) {
-            // (2)启用→(1)停用：close 播放一次，随后回到 idle 循环
-            controller.setAnimation(RawAnimation.begin()
-                .thenPlay("close")
-                .thenLoop("idle"));
+            controller.setAnimation(RawAnimation.begin().thenPlay("close").thenLoop("idle"));
         } else {
-            // overload ↔ running 都是启用状态：直接切换循环，不播放开关过渡
             controller.setAnimation(loopAnimation(target));
         }
         return PlayState.CONTINUE;
@@ -304,59 +390,39 @@ public class AdventureSuppressorBlockEntity extends BlockEntity implements GeoBl
             : (target == AnimTarget.RUNNING ? "running" : "overload");
     }
 
-    /** 红石信号更新：仅在信号变化时覆盖状态（右键切换优先，避免反复翻转） */
-    public void updateRedstone(BlockState state, boolean powered) {
-        if (!poweredInitialized) {
-            poweredInitialized = true;
-            lastPowered = powered;
-            // 放置时已有信号 → 立即启用
-            if (powered && level != null) {
-                level.setBlockAndUpdate(worldPosition, state.setValue(AdventureSuppressorBlock.ENABLED, true));
-            }
-            return;
-        }
-        if (powered == lastPowered) return;
-        lastPowered = powered;
-        if (level != null) {
-            level.setBlockAndUpdate(worldPosition, state.setValue(AdventureSuppressorBlock.ENABLED, powered));
-        }
-    }
-
     @Override
     public AnimatableInstanceCache getAnimatableInstanceCache() {
         return this.cache;
     }
 
-    // 注意：不覆写 getTick —— 默认 RenderUtils.getCurrentTick() = Blaze3D.getTime() * 20d，
-    // 渲染帧连续递增（带小数），动画平滑播放。
-    // 之前覆写为 level.getGameTime()（整数 tick）导致同 tick 内渲染帧被判为 isReRender
-    // 而跳过动画更新，动画以 20Hz 跳变 → 闪烁抽搐。
-
     @Override
     protected void saveAdditional(CompoundTag tag) {
         super.saveAdditional(tag);
-        tag.putInt("TimerTicks", timerTicks);
-        tag.putInt("SuppressCooldown", suppressCooldown);
-        tag.putInt("PulseCount", pulseCount);
-        tag.putBoolean("Suppressing", suppressing);
-        tag.putBoolean("FullySuppressed", fullySuppressed);
-        tag.putBoolean("LastPowered", lastPowered);
-        tag.putBoolean("PoweredInitialized", poweredInitialized);
+        tag.putInt("Mode", mode);
+        tag.putInt("TuningRemaining", tuningTicksRemaining);
+        tag.putInt("TuningTotal", tuningTotalTicks);
+        tag.putBoolean("BlockSpread", blockSpread);
+        ListTag list = new ListTag();
+        for (String id : selectedBuffIds) {
+            list.add(StringTag.valueOf(id));
+        }
+        tag.put("SelectedBuffs", list);
     }
 
     @Override
     public void load(CompoundTag tag) {
         super.load(tag);
-        timerTicks = Math.max(0, tag.getInt("TimerTicks"));
-        suppressCooldown = Math.max(0, tag.getInt("SuppressCooldown"));
-        pulseCount = Math.max(0, tag.getInt("PulseCount"));
-        suppressing = tag.getBoolean("Suppressing");
-        fullySuppressed = tag.contains("FullySuppressed") ? tag.getBoolean("FullySuppressed") : suppressing;
-        lastPowered = tag.getBoolean("LastPowered");
-        poweredInitialized = tag.getBoolean("PoweredInitialized");
-
-        // 压制量属于运行时服务数据，不能从方块实体存档恢复，避免重复扣分
-        localSuppression.clear();
+        mode = tag.getInt("Mode");
+        tuningTicksRemaining = Math.max(0, tag.getInt("TuningRemaining"));
+        tuningTotalTicks = Math.max(20, tag.contains("TuningTotal") ? tag.getInt("TuningTotal") : 100);
+        blockSpread = tag.getBoolean("BlockSpread");
+        selectedBuffIds.clear();
+        if (tag.contains("SelectedBuffs", Tag.TAG_LIST)) {
+            ListTag list = tag.getList("SelectedBuffs", Tag.TAG_STRING);
+            for (int i = 0; i < list.size(); i++) {
+                selectedBuffIds.add(list.getString(i));
+            }
+        }
     }
 
     @Override
@@ -375,10 +441,7 @@ public class AdventureSuppressorBlockEntity extends BlockEntity implements GeoBl
     public void onChunkUnloaded() {
         super.onChunkUnloaded();
         if (level instanceof ServerLevel serverLevel) {
-            AdventureScoreService svc = CivilAdventureMod.getScoreService();
-            if (svc != null) {
-                svc.unregisterActiveSuppressor(serverLevel.dimension().location(), worldPosition);
-            }
+            SuppressorRegistry.unregister(serverLevel, worldPosition);
         }
     }
 

@@ -29,7 +29,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * 支持出厂两大基线：
  * - 0: civil:civilization (人类文明秩序)
  * - 1: civil_adventure:adventure (默认灾厄冒险)
- * 外部派系通过 data/<ns>/adventure_factions/*.json 动态注册。
+ * 外部派系通过 data/<ns>/adventure_factions/*.json 动态注册，完整解析锚点、双层增幅、发展方向与城镇通知模板。
  */
 public final class FactionRegistry {
 
@@ -61,13 +61,13 @@ public final class FactionRegistry {
             FactionDefinition.ADVENTURE_ID,
             (byte) 1,
             "civil_adventure.faction.adventure.name",
-            0xF08252, // 文礼默认冒险区色 (#F08252)
+            0xF08252,
             3.5,
             "civil_adventure:is_adventure",
             "civil_adventure:not_adventure",
             Set.of(),
             Set.of(),
-            Map.of(), // 灾厄空列表占位
+            Map.of(),
             List.of(),
             Set.of(
                 new ResourceLocation("minecraft", "pillager_outpost"),
@@ -108,9 +108,6 @@ public final class FactionRegistry {
     public static synchronized void reload(ResourceManager manager) {
         registerDefaultFactions();
         CivilAdventureMod.LOGGER.info("[civil_adventure][Step 1/FactionLoad] ========== 开始加载生态对抗派系配置 ==========");
-        CivilAdventureMod.LOGGER.info("[civil_adventure][Step 1/FactionLoad] 预设派系 [Index 0] civil:civilization (人类文明秩序)");
-        CivilAdventureMod.LOGGER.info("[civil_adventure][Step 1/FactionLoad] 预设派系 [Index 1] civil_adventure:adventure (灾厄冒险区) 关联结构: {}, 基础分: 500.0",
-                DEFAULT_ADVENTURE.structureIds());
 
         if (manager == null) {
             CivilAdventureMod.LOGGER.warn("[civil_adventure][Step 1/FactionLoad] ResourceManager 为空，跳过数据包派系读取");
@@ -148,14 +145,12 @@ public final class FactionRegistry {
                 String translationKey = root.has("name") ? root.get("name").getAsString() : "faction." + factionId.getNamespace() + "." + factionId.getPath();
                 int color = 0xAA2222;
                 if (root.has("color")) {
-                    String colorHex = root.get("color").getAsString();
-                    if (colorHex.startsWith("#")) colorHex = colorHex.substring(1);
-                    color = (int) Long.parseLong(colorHex, 16);
+                    color = parseColorHex(root.get("color").getAsString(), 0xAA2222);
                 }
 
                 double minScore = root.has("min_dominance_score") ? root.get("min_dominance_score").getAsDouble() : 5.0;
 
-                // 是 / 非 Tags（兼容根节点与 tags 子对象两种写法）
+                // 是 / 非 Tags
                 String isTag = root.has("is_tag") ? root.get("is_tag").getAsString() : "civil_adventure:is_" + factionId.getPath();
                 String notTag = root.has("not_tag") ? root.get("not_tag").getAsString() : "civil_adventure:not_" + factionId.getPath();
                 if (root.has("tags") && root.get("tags").isJsonObject()) {
@@ -186,7 +181,7 @@ public final class FactionRegistry {
                     }
                 }
 
-                // 独立危险方块列表与权重（兼容数组对象与键值对象两种写法）
+                // 独立危险方块列表与权重
                 Map<Block, Double> blockWeights = new IdentityHashMap<>();
                 List<TagKey<Block>> blockTags = new ArrayList<>();
                 if (root.has("blocks")) {
@@ -206,39 +201,17 @@ public final class FactionRegistry {
                     }
                 }
 
-                // 优势增益属性与药水效果
+                // 第一层通用优势增益
                 List<EntityConfig.AttrMod> attrs = new ArrayList<>();
                 List<EntityConfig.EffectDef> effects = new ArrayList<>();
-
                 if (root.has("dominant_buffs") && root.get("dominant_buffs").isJsonObject()) {
                     JsonObject buffs = root.getAsJsonObject("dominant_buffs");
-                    if (buffs.has("attributes") && buffs.get("attributes").isJsonArray()) {
-                        for (JsonElement ae : buffs.getAsJsonArray("attributes")) {
-                            JsonObject ao = ae.getAsJsonObject();
-                            String attrId = ao.get("attribute").getAsString();
-                            double modifier = ao.has("amount")
-                                    ? ao.get("amount").getAsDouble()
-                                    : (ao.has("modifier") ? ao.get("modifier").getAsDouble() : 0.0);
-                            int op = ao.has("operation") ? ao.get("operation").getAsInt() : 0;
-                            AttributeModifier.Operation oper = switch (op) {
-                                case 1 -> AttributeModifier.Operation.MULTIPLY_BASE;
-                                case 2 -> AttributeModifier.Operation.MULTIPLY_TOTAL;
-                                default -> AttributeModifier.Operation.ADDITION;
-                            };
-                            attrs.add(new EntityConfig.AttrMod(attrId, modifier, oper));
-                        }
-                    }
-
-                    if (buffs.has("effects") && buffs.get("effects").isJsonArray()) {
-                        for (JsonElement ee : buffs.getAsJsonArray("effects")) {
-                            JsonObject eo = ee.getAsJsonObject();
-                            String effId = eo.get("effect").getAsString();
-                            int duration = eo.has("duration") ? eo.get("duration").getAsInt() : 100;
-                            int amplifier = eo.has("amplifier") ? eo.get("amplifier").getAsInt() : 0;
-                            effects.add(new EntityConfig.EffectDef(effId, duration, amplifier));
-                        }
-                    }
+                    parseAttributes(buffs, attrs);
+                    parseEffects(buffs, effects);
                 }
+
+                // 第一层精细实体增幅规则（支持 id / #entity_tag / scoreboard_tag -> attributes / effects / grant_tags）
+                List<EntityBuffRule> entityBuffRules = parseEntityBuffRules(root);
 
                 // 关联冒险区结构 (Structures) 与初始基础分
                 Set<ResourceLocation> structureIds = new HashSet<>();
@@ -281,6 +254,15 @@ public final class FactionRegistry {
                     if (bcast.has("sound")) domSound = bcast.get("sound").getAsString();
                 }
 
+                // 敌对城镇锚点规格
+                TownAnchorSpec anchorSpec = parseAnchorSpec(root);
+
+                // 敌对城镇发展方向、阶位阈值、死亡分数触发器与按途径通知模板
+                List<TownDirectionDef> townDirections = parseTownDirections(root);
+                float[] tierThresholds = parseTierThresholds(root);
+                List<TownScoreTrigger> scoreTriggers = parseScoreTriggers(root);
+                Map<String, TownNotificationTemplate> townNotifications = parseTownNotifications(root);
+
                 FactionDefinition def = new FactionDefinition(
                         factionId,
                         nextIndex++,
@@ -301,7 +283,13 @@ public final class FactionRegistry {
                         effects,
                         domTitle,
                         domSlogan,
-                        domSound
+                        domSound,
+                        anchorSpec,
+                        entityBuffRules,
+                        townDirections,
+                        tierThresholds,
+                        scoreTriggers,
+                        townNotifications
                 );
 
                 INDEX_TO_FACTION.add(def);
@@ -310,10 +298,13 @@ public final class FactionRegistry {
                     anyCustomBlocksRegistered = true;
                 }
 
-                CivilAdventureMod.LOGGER.info("[civil_adventure][Step 1/FactionLoad] 注册派系 [Index {}] ID: {} | 名称: {} | 颜色: #{} | 门槛分: {} | 基础分: {}",
-                        def.index(), def.id(), def.nameTranslationKey(), Integer.toHexString(def.colorRgb()), def.minDominanceScore(), def.structureBaseScore());
-                CivilAdventureMod.LOGGER.info("  -> 危险方块: {} 个 (含 {} 个标签), 关联结构: {} 个 (含 {} 个标签), 白名单生物: {} 个 (含 {} 个标签), 优势属性: {} 条, 药水: {} 条",
-                        blockWeights.size(), blockTags.size(), structureIds.size(), structureTags.size(), entityTypes.size(), entityTags.size(), attrs.size(), effects.size());
+                CivilAdventureMod.LOGGER.info(
+                        "[civil_adventure][Step 1/FactionLoad] 注册派系 [Index {}] {} | 方向: {} | 锚点方块/实体: {}/{} | 精细规则: {}",
+                        def.index(), def.id(), townDirections.size(),
+                        anchorSpec.blocks().size() + anchorSpec.blockTags().size(),
+                        anchorSpec.entityTypes().size() + anchorSpec.entityTags().size() + anchorSpec.scoreboardTags().size(),
+                        entityBuffRules.size()
+                );
 
             } catch (Exception e) {
                 CivilAdventureMod.LOGGER.error("[civil_adventure][Step 1/FactionLoad] 加载数据包派系失败 {}: {}", fileId, e.getMessage(), e);
@@ -322,6 +313,260 @@ public final class FactionRegistry {
 
         CivilAdventureMod.LOGGER.info("[civil_adventure][Step 1/FactionLoad] 派系加载完成，共注册 {} 个生态对抗派系 (自定义方块快筛活跃: {})",
                 INDEX_TO_FACTION.size(), anyCustomBlocksRegistered);
+    }
+
+    private static int parseColorHex(String hex, int fallback) {
+        if (hex == null || hex.isEmpty()) return fallback;
+        try {
+            String cleaned = hex.startsWith("#") ? hex.substring(1) : hex;
+            return (int) (Long.parseLong(cleaned, 16) & 0xFFFFFF);
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
+    }
+
+    private static void parseAttributes(JsonObject obj, List<EntityConfig.AttrMod> out) {
+        if (!obj.has("attributes") || !obj.get("attributes").isJsonArray()) return;
+        for (JsonElement ae : obj.getAsJsonArray("attributes")) {
+            if (!ae.isJsonObject()) continue;
+            JsonObject ao = ae.getAsJsonObject();
+            if (!ao.has("attribute")) continue;
+            String attrId = ao.get("attribute").getAsString();
+            double modifier = ao.has("amount")
+                    ? ao.get("amount").getAsDouble()
+                    : (ao.has("modifier") ? ao.get("modifier").getAsDouble() : 0.0);
+            int op = ao.has("operation") ? ao.get("operation").getAsInt() : 0;
+            AttributeModifier.Operation oper = switch (op) {
+                case 1 -> AttributeModifier.Operation.MULTIPLY_BASE;
+                case 2 -> AttributeModifier.Operation.MULTIPLY_TOTAL;
+                default -> AttributeModifier.Operation.ADDITION;
+            };
+            out.add(new EntityConfig.AttrMod(attrId, modifier, oper));
+        }
+    }
+
+    private static void parseEffects(JsonObject obj, List<EntityConfig.EffectDef> out) {
+        if (!obj.has("effects") || !obj.get("effects").isJsonArray()) return;
+        for (JsonElement ee : obj.getAsJsonArray("effects")) {
+            if (!ee.isJsonObject()) continue;
+            JsonObject eo = ee.getAsJsonObject();
+            if (!eo.has("effect")) continue;
+            String effId = eo.get("effect").getAsString();
+            int duration = eo.has("duration") ? eo.get("duration").getAsInt() : 120;
+            int amplifier = eo.has("amplifier") ? eo.get("amplifier").getAsInt() : 0;
+            out.add(new EntityConfig.EffectDef(effId, duration, amplifier));
+        }
+    }
+
+    private static List<String> parseStringList(JsonObject obj, String key) {
+        if (!obj.has(key) || !obj.get(key).isJsonArray()) return List.of();
+        List<String> list = new ArrayList<>();
+        for (JsonElement el : obj.getAsJsonArray(key)) {
+            if (el.isJsonPrimitive()) {
+                String s = el.getAsString().trim();
+                if (!s.isEmpty()) list.add(s);
+            }
+        }
+        return list;
+    }
+
+    private static List<EntityBuffRule> parseEntityBuffRules(JsonObject root) {
+        if (!root.has("entity_buff_rules") || !root.get("entity_buff_rules").isJsonArray()) {
+            return List.of();
+        }
+        List<EntityBuffRule> rules = new ArrayList<>();
+        int idx = 0;
+        for (JsonElement el : root.getAsJsonArray("entity_buff_rules")) {
+            if (!el.isJsonObject()) continue;
+            JsonObject obj = el.getAsJsonObject();
+            String ruleId = obj.has("id") ? obj.get("id").getAsString() : ("rule_" + (++idx));
+            EntityBuffRule.MatchType matchType = EntityBuffRule.MatchType.WILDCARD;
+            ResourceLocation entityId = null;
+            TagKey<EntityType<?>> entityTag = null;
+            String scoreboardTag = null;
+
+            if (obj.has("entity")) {
+                String raw = obj.get("entity").getAsString().trim();
+                if (raw.startsWith("#")) {
+                    matchType = EntityBuffRule.MatchType.ENTITY_TAG;
+                    entityTag = TagKey.create(Registries.ENTITY_TYPE, new ResourceLocation(raw.substring(1)));
+                } else if (!raw.isEmpty() && !"*".equals(raw)) {
+                    matchType = EntityBuffRule.MatchType.ENTITY_ID;
+                    entityId = new ResourceLocation(raw);
+                }
+            } else if (obj.has("entity_tag")) {
+                String raw = obj.get("entity_tag").getAsString().trim();
+                if (raw.startsWith("#")) raw = raw.substring(1);
+                matchType = EntityBuffRule.MatchType.ENTITY_TAG;
+                entityTag = TagKey.create(Registries.ENTITY_TYPE, new ResourceLocation(raw));
+            } else if (obj.has("scoreboard_tag") || obj.has("tag")) {
+                matchType = EntityBuffRule.MatchType.SCOREBOARD_TAG;
+                scoreboardTag = obj.has("scoreboard_tag") ? obj.get("scoreboard_tag").getAsString().trim() : obj.get("tag").getAsString().trim();
+            }
+
+            List<EntityConfig.AttrMod> attrs = new ArrayList<>();
+            List<EntityConfig.EffectDef> effects = new ArrayList<>();
+            parseAttributes(obj, attrs);
+            parseEffects(obj, effects);
+            List<String> grantTags = parseStringList(obj, "grant_tags");
+
+            rules.add(new EntityBuffRule(ruleId, matchType, entityId, entityTag, scoreboardTag, attrs, effects, grantTags));
+        }
+        return rules;
+    }
+
+    private static TownAnchorSpec parseAnchorSpec(JsonObject root) {
+        if (!root.has("anchors") || !root.get("anchors").isJsonObject()) {
+            return TownAnchorSpec.EMPTY;
+        }
+        JsonObject ao = root.getAsJsonObject("anchors");
+        Set<Block> blocks = new HashSet<>();
+        List<TagKey<Block>> blockTags = new ArrayList<>();
+        if (ao.has("blocks") && ao.get("blocks").isJsonArray()) {
+            for (JsonElement el : ao.getAsJsonArray("blocks")) {
+                String s = el.getAsString().trim();
+                if (s.startsWith("#")) {
+                    blockTags.add(TagKey.create(Registries.BLOCK, new ResourceLocation(s.substring(1))));
+                } else {
+                    ResourceLocation bid = new ResourceLocation(s);
+                    if (BuiltInRegistries.BLOCK.containsKey(bid)) {
+                        blocks.add(BuiltInRegistries.BLOCK.get(bid));
+                    }
+                }
+            }
+        }
+
+        Set<EntityType<?>> entityTypes = new HashSet<>();
+        List<TagKey<EntityType<?>>> entityTags = new ArrayList<>();
+        if (ao.has("entities") && ao.get("entities").isJsonArray()) {
+            for (JsonElement el : ao.getAsJsonArray("entities")) {
+                String s = el.getAsString().trim();
+                if (s.startsWith("#")) {
+                    entityTags.add(TagKey.create(Registries.ENTITY_TYPE, new ResourceLocation(s.substring(1))));
+                } else {
+                    ResourceLocation eid = new ResourceLocation(s);
+                    if (BuiltInRegistries.ENTITY_TYPE.containsKey(eid)) {
+                        entityTypes.add(BuiltInRegistries.ENTITY_TYPE.get(eid));
+                    }
+                }
+            }
+        }
+
+        Set<String> scoreboardTags = new HashSet<>(parseStringList(ao, "scoreboard_tags"));
+        int scanRadius = ao.has("scan_radius") ? Math.max(8, Math.min(96, ao.get("scan_radius").getAsInt())) : 32;
+
+        return new TownAnchorSpec(
+                Set.copyOf(blocks), List.copyOf(blockTags),
+                Set.copyOf(entityTypes), List.copyOf(entityTags),
+                Set.copyOf(scoreboardTags), scanRadius
+        );
+    }
+
+    private static List<TownDirectionDef> parseTownDirections(JsonObject root) {
+        if (!root.has("town_directions") || !root.get("town_directions").isJsonArray()) {
+            return List.of();
+        }
+        List<TownDirectionDef> dirs = new ArrayList<>();
+        for (JsonElement el : root.getAsJsonArray("town_directions")) {
+            if (!el.isJsonObject()) continue;
+            JsonObject obj = el.getAsJsonObject();
+            String id = obj.has("id") ? obj.get("id").getAsString().trim() : "";
+            if (id.isEmpty()) continue;
+            String displayName = obj.has("name") ? obj.get("name").getAsString() : id;
+            double weight = obj.has("weight") ? obj.get("weight").getAsDouble() : 1.0;
+
+            List<TownBuffEntry> buffs = new ArrayList<>();
+            if (obj.has("buffs") && obj.get("buffs").isJsonArray()) {
+                for (JsonElement be : obj.getAsJsonArray("buffs")) {
+                    if (!be.isJsonObject()) continue;
+                    JsonObject bo = be.getAsJsonObject();
+                    String buffId = bo.has("id") ? bo.get("id").getAsString().trim() : (id + "_buff_" + buffs.size());
+                    String buffName = bo.has("name") ? bo.get("name").getAsString() : buffId;
+                    int minTier = bo.has("min_tier") ? Math.max(1, bo.get("min_tier").getAsInt()) : 1;
+                    String target = bo.has("target") ? bo.get("target").getAsString() : "whitelisted";
+                    List<EntityConfig.AttrMod> attrs = new ArrayList<>();
+                    List<EntityConfig.EffectDef> effects = new ArrayList<>();
+                    parseAttributes(bo, attrs);
+                    parseEffects(bo, effects);
+                    List<String> grantTags = parseStringList(bo, "grant_tags");
+                    String costItem = bo.has("cost_item") ? bo.get("cost_item").getAsString() : "";
+                    int costCount = bo.has("cost_count") ? Math.max(0, bo.get("cost_count").getAsInt()) : 0;
+
+                    buffs.add(new TownBuffEntry(buffId, buffName, minTier, target, attrs, effects, grantTags, costItem, costCount));
+                }
+            }
+
+            List<String> eventIds = parseStringList(obj, "events");
+            dirs.add(new TownDirectionDef(id, displayName, weight, List.copyOf(buffs), List.copyOf(eventIds)));
+        }
+        return dirs;
+    }
+
+    private static float[] parseTierThresholds(JsonObject root) {
+        if (!root.has("town_tiers") || !root.get("town_tiers").isJsonArray()) {
+            return FactionDefinition.DEFAULT_TIER_THRESHOLDS;
+        }
+        JsonArray arr = root.getAsJsonArray("town_tiers");
+        if (arr.isEmpty()) return FactionDefinition.DEFAULT_TIER_THRESHOLDS;
+        float[] thresholds = new float[arr.size()];
+        for (int i = 0; i < arr.size(); i++) {
+            thresholds[i] = arr.get(i).getAsFloat();
+        }
+        Arrays.sort(thresholds);
+        return thresholds;
+    }
+
+    private static List<TownScoreTrigger> parseScoreTriggers(JsonObject root) {
+        if (!root.has("town_score_triggers") || !root.get("town_score_triggers").isJsonArray()) {
+            return List.of();
+        }
+        List<TownScoreTrigger> list = new ArrayList<>();
+        for (JsonElement el : root.getAsJsonArray("town_score_triggers")) {
+            if (!el.isJsonObject()) continue;
+            JsonObject obj = el.getAsJsonObject();
+            String matchType = "id";
+            String matchValue = "";
+            if (obj.has("scoreboard_tag") || obj.has("tag")) {
+                matchType = "scoreboard_tag";
+                matchValue = obj.has("scoreboard_tag") ? obj.get("scoreboard_tag").getAsString() : obj.get("tag").getAsString();
+            } else if (obj.has("entity_tag")) {
+                matchType = "entity_tag";
+                matchValue = obj.get("entity_tag").getAsString();
+            } else if (obj.has("entity")) {
+                String raw = obj.get("entity").getAsString();
+                if (raw.startsWith("#")) {
+                    matchType = "entity_tag";
+                    matchValue = raw;
+                } else {
+                    matchType = "id";
+                    matchValue = raw;
+                }
+            }
+            if (matchValue.isEmpty()) continue;
+            String op = obj.has("op") ? obj.get("op").getAsString() : "+";
+            float value = obj.has("value") ? obj.get("value").getAsFloat() : 10.0f;
+            double radius = obj.has("radius") ? obj.get("radius").getAsDouble() : 128.0;
+            list.add(new TownScoreTrigger(matchType, matchValue, op, value, radius));
+        }
+        return list;
+    }
+
+    private static Map<String, TownNotificationTemplate> parseTownNotifications(JsonObject root) {
+        if (!root.has("town_notifications") || !root.get("town_notifications").isJsonObject()) {
+            return Map.of();
+        }
+        Map<String, TownNotificationTemplate> map = new HashMap<>();
+        for (Map.Entry<String, JsonElement> e : root.getAsJsonObject("town_notifications").entrySet()) {
+            if (!e.getValue().isJsonObject()) continue;
+            JsonObject obj = e.getValue().getAsJsonObject();
+            String title = obj.has("title") ? obj.get("title").getAsString() : "";
+            String subtitle = obj.has("subtitle") ? obj.get("subtitle").getAsString() : "";
+            int color = obj.has("color") ? parseColorHex(obj.get("color").getAsString(), -1) : -1;
+            String sound = obj.has("sound") ? obj.get("sound").getAsString() : "";
+            int duration = obj.has("duration_ticks") ? obj.get("duration_ticks").getAsInt() : 100;
+            map.put(e.getKey().toLowerCase(), new TownNotificationTemplate(title, subtitle, color, sound, duration));
+        }
+        return map;
     }
 
     private static void parseBlockSpec(String bSpec, double w, Map<Block, Double> blockWeights, List<TagKey<Block>> blockTags) {
@@ -360,7 +605,6 @@ public final class FactionRegistry {
         return anyCustomBlocksRegistered;
     }
 
-    /** 是否有任意派系对此方块有分值权重 */
     public static boolean isAnyFactionBlock(Block block) {
         for (FactionDefinition faction : INDEX_TO_FACTION) {
             if (faction.hasBlockWeight(block)) {
@@ -370,7 +614,6 @@ public final class FactionRegistry {
         return false;
     }
 
-    /** 是否有任意派系对此方块状态有分值权重（用于调色板 maybeHas 快速过滤） */
     public static boolean isAnyFactionBlock(BlockState state) {
         return state != null && isAnyFactionBlock(state.getBlock());
     }

@@ -1,0 +1,40 @@
+{
+  "id": "civil_adventure:illager_suppressor_counter",
+  "faction": "civil_adventure:illager",
+  "source_type": "suppressor_pos",
+  "triggers": [
+    { "type": "suppressor_active" },
+    { "type": "anchor_destroyed" }
+  ],
+  "conditions": [
+    { "type": "cooldown", "cooldown_ticks": 2400 },
+    { "type": "player_present", "radius": 96.0 }
+  ],
+  "actions": [
+    {
+      "type": "sound",
+      "sound": "minecraft:event.raid.horn",
+      "target": "all_players",
+      "volume": 1.6,
+      "pitch": 0.9
+    },
+    {
+      "type": "title",
+      "title": "§c[据点反击] {town_name} 派出截击小队",
+      "subtitle": "§6干扰信号暴露了你的位置，注意警戒！",
+      "fadeIn": 10,
+      "stay": 60,
+      "fadeOut": 20
+    },
+    {
+      "type": "spawn_mobs",
+      "location": "perimeter",
+      "radius": 18,
+      "entities": [
+        { "entity": "minecraft:pillager", "count": 3 },
+        { "entity": "minecraft:vindicator", "count": 1 }
+      ],
+      "auto_aggro": true
+    }
+  ]
+}

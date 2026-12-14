@@ -3,17 +3,21 @@
   "civil_adventure.title": "冒险区系统",
   "civil_adventure.score": "冒险区分数",
   "block.civil_adventure.adventure_suppressor": "冒险区压制核心",
+  "block.civil_adventure.world_terminal": "世界情报终端",
   "civil_adventure.faction.civilization.name": "文明派系",
   "civil_adventure.faction.adventure.name": "灾厄派系",
   "civil_adventure.faction.illager.name": "灾厄诡厄派系",
   "civil_adventure.faction.fungal.name": "感染派系",
   "civil_adventure.map.unknown_danger": "未知危险区",
   "civil_adventure.map.unscouted_danger": "未勘探危险区 · %s 区块",
-  "civil_adventure.map.suppressor_hint": "使用【压制核心】可逐块肃清",
+  "civil_adventure.map.suppressor_hint": "使用【压制核心】可侦测并干扰城镇增益",
+  "civil_adventure.map.hostile_town_pin": "敌对城镇 · %s",
   "civil_adventure.hud.dominance.collapsed.title": "势力瓦解 · 重归荒野",
   "civil_adventure.hud.dominance.collapsed.subtitle": "该区域的所有势力已被彻底肃清",
   "civil_adventure.hud.dominance.established.title": "势力确立 · %s",
   "civil_adventure.hud.dominance.established.subtitle": "【%s】已在此区域确立优势统治",
   "civil_adventure.hud.dominance.shifted.title": "地缘更迭 · %s",
-  "civil_adventure.hud.dominance.shifted.subtitle": "势力更迭：该区域已落入【%s】控制之下"
+  "civil_adventure.hud.dominance.shifted.subtitle": "势力更迭：该区域已落入【%s】控制之下",
+  "civil_adventure.suppressor.title": "冒险区压制核心 · 战术干扰台",
+  "civil_adventure.terminal.title": "世界情报终端"
 }

@@ -7,10 +7,8 @@ import civil_adventure.faction.FactionDefinition;
 import civil_adventure.faction.FactionRegistry;
 import civil_adventure.network.AdventureNotificationPayload;
 import civil_adventure.score.AdventureScoreService;
-import civil_adventure.siege.CustomTerritoryRecord;
-import civil_adventure.siege.HostileTerritoryNode;
-import civil_adventure.siege.HostileTerritoryNodeManager;
-import civil_adventure.siege.SiegeEventManager;
+import civil_adventure.siege.*;
+import civil_adventure.terminal.WorldTerminalStorage;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.FloatArgumentType;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
@@ -34,9 +32,10 @@ import java.util.Collection;
 import java.util.Date;
 
 /**
- * 模组主指令与调试工具箱（精简重构版）：
- * 1. 敌对城镇/据点创建、删除、列表；
- * 2. 冒险区聚类探针、攻城警戒张力与触发测试、全量诊断导出 (Dump) 与 HUD 横幅预览。
+ * 模组主指令与调试工具箱：
+ * - /civil_adventure town spawn / create / delete / list / score / anchor / event
+ * - /civil_adventure intel status / clear
+ * - /civil_adventure debug cluster / siege / dump / hud
  */
 public class CivilAdventureCommand {
 
@@ -44,8 +43,66 @@ public class CivilAdventureCommand {
         dispatcher.register(
             Commands.literal("civil_adventure")
                 .requires(s -> s.hasPermission(2))
-                // ── 敌对城镇/自定义据点常规指令 ──
+                // ── 敌对城镇与自定义据点指令 ──
                 .then(Commands.literal("town")
+                    // 直接确立独立点钉敌对城镇（不依赖结构定位，可自定义分数与宏观方向）
+                    .then(Commands.literal("spawn")
+                        .then(Commands.argument("faction", ResourceLocationArgument.id())
+                            .suggests((ctx, builder) -> SharedSuggestionProvider.suggestResource(
+                                FactionRegistry.getAllFactions().stream().map(FactionDefinition::id), builder
+                            ))
+                            .then(Commands.argument("name", StringArgumentType.string())
+                                .executes(ctx -> spawnHostileTown(ctx.getSource(),
+                                        ResourceLocationArgument.getId(ctx, "faction"),
+                                        StringArgumentType.getString(ctx, "name"),
+                                        BlockPos.containing(ctx.getSource().getPosition()),
+                                        500.0f, ""))
+                                .then(Commands.argument("pos", BlockPosArgument.blockPos())
+                                    .executes(ctx -> spawnHostileTown(ctx.getSource(),
+                                            ResourceLocationArgument.getId(ctx, "faction"),
+                                            StringArgumentType.getString(ctx, "name"),
+                                            BlockPosArgument.getLoadedBlockPos(ctx, "pos"),
+                                            500.0f, ""))
+                                    .then(Commands.argument("score", FloatArgumentType.floatArg(0.0f, 100000.0f))
+                                        .executes(ctx -> spawnHostileTown(ctx.getSource(),
+                                                ResourceLocationArgument.getId(ctx, "faction"),
+                                                StringArgumentType.getString(ctx, "name"),
+                                                BlockPosArgument.getLoadedBlockPos(ctx, "pos"),
+                                                FloatArgumentType.getFloat(ctx, "score"), ""))
+                                        .then(Commands.argument("direction", StringArgumentType.word())
+                                            .executes(ctx -> spawnHostileTown(ctx.getSource(),
+                                                    ResourceLocationArgument.getId(ctx, "faction"),
+                                                    StringArgumentType.getString(ctx, "name"),
+                                                    BlockPosArgument.getLoadedBlockPos(ctx, "pos"),
+                                                    FloatArgumentType.getFloat(ctx, "score"),
+                                                    StringArgumentType.getString(ctx, "direction")))))))))
+                    // 城镇分数四则运算：add / sub / mul / div / set
+                    .then(Commands.literal("score")
+                        .then(Commands.argument("name", StringArgumentType.string())
+                            .then(Commands.argument("op", StringArgumentType.word())
+                                .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(
+                                    new String[]{"add", "sub", "mul", "div", "set"}, builder))
+                                .then(Commands.argument("value", FloatArgumentType.floatArg())
+                                    .executes(ctx -> modifyTownScore(ctx.getSource(),
+                                            StringArgumentType.getString(ctx, "name"),
+                                            StringArgumentType.getString(ctx, "op"),
+                                            FloatArgumentType.getFloat(ctx, "value")))))))
+                    // 为敌对城镇绑定方块锚点
+                    .then(Commands.literal("anchor")
+                        .then(Commands.literal("add")
+                            .then(Commands.argument("name", StringArgumentType.string())
+                                .then(Commands.argument("pos", BlockPosArgument.blockPos())
+                                    .executes(ctx -> addTownAnchor(ctx.getSource(),
+                                            StringArgumentType.getString(ctx, "name"),
+                                            BlockPosArgument.getLoadedBlockPos(ctx, "pos")))))))
+                    // 手动触发敌对城镇自定义事件
+                    .then(Commands.literal("event")
+                        .then(Commands.argument("name", StringArgumentType.string())
+                            .then(Commands.argument("trigger", StringArgumentType.word())
+                                .executes(ctx -> triggerTownEvent(ctx.getSource(),
+                                        StringArgumentType.getString(ctx, "name"),
+                                        StringArgumentType.getString(ctx, "trigger"))))))
+                    // 兼容保留：创建自定义据点区域
                     .then(Commands.literal("create")
                         .then(Commands.argument("faction", ResourceLocationArgument.id())
                             .suggests((ctx, builder) -> SharedSuggestionProvider.suggestResource(
@@ -83,6 +140,13 @@ public class CivilAdventureCommand {
                     .then(Commands.literal("list")
                         .executes(ctx -> listTowns(ctx.getSource())))
                 )
+                // ── 世界终端情报库管理 ──
+                .then(Commands.literal("intel")
+                    .then(Commands.literal("status")
+                        .executes(ctx -> intelStatus(ctx.getSource())))
+                    .then(Commands.literal("clear")
+                        .executes(ctx -> intelClear(ctx.getSource())))
+                )
                 // ── 冒险区与攻城调试指令集 ──
                 .then(Commands.literal("debug")
                     .then(Commands.literal("cluster")
@@ -96,7 +160,7 @@ public class CivilAdventureCommand {
                     .then(Commands.literal("dump")
                         .executes(ctx -> debugDump(ctx.getSource())))
                     .then(Commands.literal("hud")
-                        .executes(ctx -> debugHud(ctx.getSource(), "地缘更迭 · 感染派系", "异化扩散：该区域已落入【感染派系】控制之下", 0xD055FF))
+                        .executes(ctx -> debugHud(ctx.getSource(), "敌对城镇已确立", "灾厄前哨 · Tier 2", 0xD96B43))
                         .then(Commands.argument("title", StringArgumentType.string())
                             .executes(ctx -> debugHud(ctx.getSource(), StringArgumentType.getString(ctx, "title"), "", 0xFFAA00))
                             .then(Commands.argument("subtitle", StringArgumentType.string())
@@ -105,39 +169,119 @@ public class CivilAdventureCommand {
         );
     }
 
-    // ── 敌对城镇/据点指令实现 ────────────────────────────────────────────────
+    private static int spawnHostileTown(CommandSourceStack source, ResourceLocation factionId, String name,
+                                        BlockPos pos, float score, String direction) {
+        ServerLevel level = source.getLevel();
+        FactionDefinition fac = FactionRegistry.getById(factionId);
+        if (fac == null) {
+            source.sendFailure(Component.literal("§c未找到已注册派系: " + factionId));
+            return 0;
+        }
+        HostileTownRecord rec = AdventureAPI.createHostileTown(level, pos, factionId, name, score, direction, true);
+        source.sendSuccess(() -> Component.literal(String.format(
+                "§a[敌对城镇已确立] §f%s §7[%s | Tier %d | 方向: %s | 锚点: %d%s | 坐标 (%d, %d, %d)]",
+                rec.name(), rec.factionId(), rec.tier(),
+                rec.directionId().isEmpty() ? "默认" : rec.directionId(),
+                rec.anchors().size(), rec.anchorlessManaged() ? "(API托管)" : "",
+                pos.getX(), pos.getY(), pos.getZ())), true);
+        return 1;
+    }
+
+    private static int modifyTownScore(CommandSourceStack source, String name, String op, float value) {
+        ServerLevel level = source.getLevel();
+        HostileTownRecord town = HostileTownStorage.get(level).findByName(name);
+        if (town == null) {
+            source.sendFailure(Component.literal("§c未找到名为 '" + name + "' 的活跃敌对城镇"));
+            return 0;
+        }
+        HostileTownRecord updated = AdventureAPI.modifyTownScore(level, town.id(), op, value);
+        source.sendSuccess(() -> Component.literal(String.format(
+                "§a[城镇分数更新] §f%s §7分数: %.1f -> §e%.1f §7(Tier %d)",
+                updated.name(), town.currentScore(), updated.currentScore(), updated.tier())), true);
+        return 1;
+    }
+
+    private static int addTownAnchor(CommandSourceStack source, String name, BlockPos pos) {
+        ServerLevel level = source.getLevel();
+        HostileTownRecord town = HostileTownStorage.get(level).findByName(name);
+        if (town == null) {
+            source.sendFailure(Component.literal("§c未找到名为 '" + name + "' 的活跃敌对城镇"));
+            return 0;
+        }
+        HostileTownRecord updated = AdventureAPI.addTownAnchor(level, town.id(), TownAnchor.block(pos, "cmd_anchor"));
+        source.sendSuccess(() -> Component.literal(String.format(
+                "§a[锚点已绑定] §f%s §7新增方块锚点 (%d, %d, %d)，当前总锚点数: §e%d",
+                updated.name(), pos.getX(), pos.getY(), pos.getZ(), updated.anchors().size())), true);
+        return 1;
+    }
+
+    private static int triggerTownEvent(CommandSourceStack source, String name, String trigger) {
+        ServerLevel level = source.getLevel();
+        HostileTownRecord town = HostileTownStorage.get(level).findByName(name);
+        if (town == null) {
+            source.sendFailure(Component.literal("§c未找到名为 '" + name + "' 的活跃敌对城镇"));
+            return 0;
+        }
+        boolean ok = AdventureAPI.triggerTownEvent(level, town.id(), trigger, "town_center", town.epicenter(), town.currentScore());
+        source.sendSuccess(() -> Component.literal(ok
+                ? "§a[城镇事件] 已向「" + town.name() + "」触发事件: " + trigger
+                : "§e[城镇事件] 已广播事件钩子 " + trigger + "（数据包未匹配到对应动作或处于冷却）"), true);
+        return 1;
+    }
+
+    private static int intelStatus(CommandSourceStack source) {
+        WorldTerminalStorage st = WorldTerminalStorage.get(source.getLevel());
+        source.sendSuccess(() -> Component.literal(String.format(
+                "§b[世界终端情报库] §f维度: %s | 版本: Rev #%d | 区块情报: %d | 城镇情报: %d",
+                source.getLevel().dimension().location(), st.getRevision(), st.getChunkCount(), st.getTownCount())), false);
+        return 1;
+    }
+
+    private static int intelClear(CommandSourceStack source) {
+        WorldTerminalStorage st = WorldTerminalStorage.get(source.getLevel());
+        st.clearAll();
+        source.sendSuccess(() -> Component.literal("§e[世界终端] 已清空当前维度的持久化情报库（Rev #" + st.getRevision() + "）"), true);
+        return 1;
+    }
 
     private static int createTown(CommandSourceStack source, ResourceLocation factionId, String name, BlockPos pos, int radius, float score) {
         ServerLevel level = source.getLevel();
         FactionDefinition fac = FactionRegistry.getById(factionId);
         if (fac == null) {
-            source.sendFailure(Component.literal("§c未找到已注册派系: " + factionId + "，按 TAB 键可查看可用派系列表！"));
+            source.sendFailure(Component.literal("§c未找到已注册派系: " + factionId));
             return 0;
         }
-
         CustomTerritoryRecord rec = AdventureAPI.createTown(level, pos, factionId, name, radius, score);
-        source.sendSuccess(() -> Component.literal(String.format("§a[成功创建敌对城镇/据点] §f%s §7(派系: %s | 坐标: %d, %d, %d | 半径: %d 区块 | 基础分: %.1f)",
+        source.sendSuccess(() -> Component.literal(String.format("§a[成功创建自定义领地] §f%s §7(派系: %s | 坐标: %d, %d, %d | 半径: %d 区块 | 基础分: %.1f)",
                 rec.name(), rec.factionId(), pos.getX(), pos.getY(), pos.getZ(), radius, score)), true);
         return 1;
     }
 
     private static int deleteTown(CommandSourceStack source, String name) {
         ServerLevel level = source.getLevel();
-        boolean removed = AdventureAPI.removeTown(level, name);
-        if (removed) {
+        HostileTownStorage storage = HostileTownStorage.get(level);
+        HostileTownRecord ht = storage.findByName(name);
+        boolean removedHostile = false;
+        if (ht != null) {
+            storage.removeTown(ht.id());
+            var svc = CivilAdventureMod.getScoreService();
+            if (svc != null) svc.syncToPlayers(level);
+            removedHostile = true;
+        }
+        boolean removedCustom = AdventureAPI.removeTown(level, name);
+        if (removedHostile || removedCustom) {
             source.sendSuccess(() -> Component.literal("§a[成功移除敌对城镇/据点] " + name), true);
             return 1;
-        } else {
-            source.sendFailure(Component.literal("§c未找到名为 '" + name + "' 的自定义城镇/据点"));
-            return 0;
         }
+        source.sendFailure(Component.literal("§c未找到名为 '" + name + "' 的敌对城镇或自定义据点"));
+        return 0;
     }
 
     private static int listTowns(CommandSourceStack source) {
         ServerLevel level = source.getLevel();
-        Collection<civil_adventure.siege.HostileTownRecord> hostileTowns = AdventureAPI.getHostileTowns(level);
+        Collection<HostileTownRecord> hostileTowns = AdventureAPI.getHostileTowns(level);
         Collection<CustomTerritoryRecord> customList = AdventureAPI.getAllTowns(level);
-        int conquered = civil_adventure.siege.HostileTownStorage.get(level).getConqueredCount();
+        int conquered = HostileTownStorage.get(level).getConqueredCount();
 
         if (hostileTowns.isEmpty() && customList.isEmpty()) {
             source.sendSuccess(() -> Component.literal("§e当前维度尚无活跃敌对城镇或自定义据点（已攻克历史数: " + conquered + "）。"), false);
@@ -146,11 +290,14 @@ public class CivilAdventureCommand {
 
         if (!hostileTowns.isEmpty()) {
             source.sendSuccess(() -> Component.literal("§c=== 已确立的敌对城镇 (" + hostileTowns.size() + " | 累计已攻克: " + conquered + ") ==="), false);
-            for (civil_adventure.siege.HostileTownRecord town : hostileTowns) {
-                source.sendSuccess(() -> Component.literal(String.format("§c- §f%s §7[%s | %s | Tier %d] 位于 (%d, %d, %d) | 区块: %d | 分值: %.1f (峰值 %.1f)",
+            for (HostileTownRecord town : hostileTowns) {
+                String anchorInfo = town.anchorlessManaged() ? "API托管" : ("锚点:" + town.anchors().size());
+                source.sendSuccess(() -> Component.literal(String.format(
+                        "§c- §f%s §7[%s | %s | Tier %d | 方向:%s | %s] (%d, %d, %d) | 分值: %.1f",
                         town.name(), town.factionId(), town.origin().displayName(), town.tier(),
+                        town.directionId().isEmpty() ? "默认" : town.directionId(), anchorInfo,
                         town.epicenter().getX(), town.epicenter().getY(), town.epicenter().getZ(),
-                        town.chunkCount(), town.currentScore(), town.peakScore())), false);
+                        town.currentScore())), false);
             }
         }
 
@@ -165,8 +312,6 @@ public class CivilAdventureCommand {
         return hostileTowns.size() + customList.size();
     }
 
-    // ── 调试指令实现 ──────────────────────────────────────────────────────────
-
     private static int debugCluster(CommandSourceStack source) {
         ServerLevel level = source.getLevel();
         BlockPos pos = BlockPos.containing(source.getPosition());
@@ -178,7 +323,7 @@ public class CivilAdventureCommand {
 
         MacroCluster cluster = svc.getClusterAt(level, pos);
         if (cluster == null) {
-            source.sendSuccess(() -> Component.literal("§7[调试] 当前位置位于 §e荒野/无统治区§7（未被任何宏观聚类领地覆盖）。"), false);
+            source.sendSuccess(() -> Component.literal("§7[调试] 当前位置位于 §e荒野/无统治区§7。"), false);
             return 1;
         }
 
@@ -188,20 +333,13 @@ public class CivilAdventureCommand {
                 cluster.hasDominance() ? cluster.getDominantFaction().id() : "无",
                 cluster.getDominantTotalScore())), false);
 
-        HostileTerritoryNodeManager nodeMgr = svc.getNodeManager(level.dimension().location());
-        if (nodeMgr != null) {
-            HostileTerritoryNode node = nodeMgr.getNode(cluster.getId());
-            if (node != null) {
-                long remLock = node.getRemainingLockoutTicks(level.getGameTime());
-                String lockStr = remLock > 0 ? "§c已锁死 (余 " + remLock + " ticks)" : "§a就绪";
-                source.sendSuccess(() -> Component.literal(String.format("§f敌对核心: §aTier %d §7| 警戒张力: §e%.1f%% §7| 攻城防抖锁: %s",
-                        node.getTier(), node.getAlertTension(), lockStr)), false);
+        if (cluster.hasDominance()) {
+            var pinned = HostileTownStorage.get(level).getTownsInCluster(cluster, cluster.getDominantFaction().id());
+            source.sendSuccess(() -> Component.literal("§f钉在此冒险区上的同派系敌对城镇: §c" + pinned.size() + " 座"), false);
+            for (HostileTownRecord t : pinned) {
+                source.sendSuccess(() -> Component.literal(String.format("  §c- %s §7(T%d | %s | 锚点 %d)",
+                        t.name(), t.tier(), t.directionId(), t.anchors().size())), false);
             }
-        }
-        civil_adventure.siege.HostileTownRecord town = AdventureAPI.getHostileTownAt(level, cluster.getEpicenter());
-        if (town != null) {
-            source.sendSuccess(() -> Component.literal(String.format("§f敌对城镇: §c%s §7(%s | Tier %d | 区块 %d | 峰值 %.1f)",
-                    town.name(), town.origin().displayName(), town.tier(), town.chunkCount(), town.peakScore())), false);
         }
         return 1;
     }
@@ -214,24 +352,21 @@ public class CivilAdventureCommand {
 
         MacroCluster cluster = svc.getClusterAt(level, pos);
         if (cluster == null || !cluster.hasDominance()) {
-            source.sendFailure(Component.literal("§c当前位置不在具有统治态的敌对聚类领地内，无法触发攻城！"));
+            source.sendFailure(Component.literal("§c当前位置不在具有统治态的敌对聚类领地内！"));
             return 0;
         }
 
         HostileTerritoryNodeManager nodeMgr = svc.getNodeManager(level.dimension().location());
         HostileTerritoryNode node = nodeMgr != null ? nodeMgr.getNode(cluster.getId()) : null;
-        if (node != null) {
-            node.resetLockout();
-        }
+        if (node != null) node.resetLockout();
 
         boolean ok = SiegeEventManager.triggerEvents(level, cluster, node, "tension_full", 100.0f);
         if (ok) {
-            source.sendSuccess(() -> Component.literal("§a[调试] 成功强制向聚类 [#" + cluster.getId() + "] 触发攻城突击反扑事件！"), true);
+            source.sendSuccess(() -> Component.literal("§a[调试] 成功触发攻城事件！"), true);
             return 1;
-        } else {
-            source.sendFailure(Component.literal("§c攻城事件未触发（可能数据包未配置匹配该派系的事件或条件不满足）。"));
-            return 0;
         }
+        source.sendFailure(Component.literal("§c攻城事件未触发。"));
+        return 0;
     }
 
     private static int debugSiegeTension(CommandSourceStack source, float value) {
@@ -245,18 +380,14 @@ public class CivilAdventureCommand {
             source.sendFailure(Component.literal("§c当前位置不在任何聚类领地内。"));
             return 0;
         }
-
         HostileTerritoryNodeManager nodeMgr = svc.getNodeManager(level.dimension().location());
-        if (nodeMgr == null) return 0;
-
-        HostileTerritoryNode node = nodeMgr.getNode(cluster.getId());
+        HostileTerritoryNode node = nodeMgr != null ? nodeMgr.getNode(cluster.getId()) : null;
         if (node == null) {
             source.sendFailure(Component.literal("§c未找到该聚类的敌对核心节点。"));
             return 0;
         }
-
         node.setAlertTension(value);
-        source.sendSuccess(() -> Component.literal(String.format("§a[调试] 已将聚类 [#" + cluster.getId() + "] 的警戒张力值设定为 §e%.1f%%", value)), true);
+        source.sendSuccess(() -> Component.literal(String.format("§a[调试] 警戒张力已设为 §e%.1f%%", value)), true);
         return 1;
     }
 
@@ -267,64 +398,20 @@ public class CivilAdventureCommand {
             if (dumpFile.getParentFile() != null) dumpFile.getParentFile().mkdirs();
 
             StringBuilder sb = new StringBuilder();
-            sb.append("# Civil Adventure 运行状态诊断快照 (Slim Core Debug Dump)\n\n");
+            sb.append("# Civil Adventure 运行状态诊断快照\n\n");
             sb.append("- **生成时间**: ").append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new Date())).append("\n");
-            sb.append("- **游戏 Tick**: ").append(level.getGameTime()).append("\n");
             sb.append("- **当前维度**: `").append(level.dimension().location()).append("`\n\n");
 
-            sb.append("## 1. 注册派系生态\n");
-            for (FactionDefinition f : FactionRegistry.getAllFactions()) {
-                sb.append(String.format("- **%s** (%s) | 颜色: `#%06X` | 文明阵营: %s\n",
-                        f.id(), f.nameTranslationKey(), f.colorRgb(), f.isCivilization()));
+            sb.append("## 1. 活跃敌对城镇\n");
+            for (HostileTownRecord t : AdventureAPI.getHostileTowns(level)) {
+                sb.append(String.format("- **%s** (`%s`) | Tier %d | 方向: `%s` | 锚点: %d | 分值: `%.1f` | `(%d, %d, %d)`\n",
+                        t.name(), t.factionId(), t.tier(), t.directionId(), t.anchors().size(), t.currentScore(),
+                        t.epicenter().getX(), t.epicenter().getY(), t.epicenter().getZ()));
             }
-
-            sb.append("\n## 2. 宏观聚类与敌对核心\n");
-            int clusterCount = 0;
-            AdventureScoreService svc = CivilAdventureMod.getScoreService();
-            if (svc != null) {
-                var cMgr = svc.getClusterManager(level.dimension().location());
-                if (cMgr != null) {
-                    var clusters = cMgr.getAllClusters();
-                    clusterCount = clusters.size();
-                    sb.append("当前维度聚类总数: **").append(clusterCount).append("**\n\n");
-                    var nodeMgr = svc.getNodeManager(level.dimension().location());
-
-                    for (MacroCluster c : clusters) {
-                        sb.append(String.format("### 聚类 #%d\n", c.getId()));
-                        sb.append(String.format("- 主质心: `(%d, %d, %d)`\n", c.getEpicenter().getX(), c.getEpicenter().getY(), c.getEpicenter().getZ()));
-                        sb.append(String.format("- 统治派系: **%s** | 统治威胁分: `%.1f`\n",
-                                c.hasDominance() ? c.getDominantFaction().id() : "荒野/无统治", c.getDominantTotalScore()));
-
-                        if (nodeMgr != null) {
-                            HostileTerritoryNode node = nodeMgr.getNode(c.getId());
-                            if (node != null) {
-                                sb.append(String.format("- 敌对虚拟核心: **Tier %d** | 警戒张力: `%.1f%%` | 攻城防抖: `%d ticks`\n",
-                                        node.getTier(), node.getAlertTension(), node.getRemainingLockoutTicks(level.getGameTime())));
-                            }
-                        }
-                    }
-                }
-            }
-
-            sb.append("\n## 3. 自定义敌对城镇与据点\n");
-            Collection<CustomTerritoryRecord> customTowns = AdventureAPI.getAllTowns(level);
-            sb.append("自定义据点总数: **").append(customTowns.size()).append("**\n\n");
-            for (CustomTerritoryRecord rec : customTowns) {
-                sb.append(String.format("- **%s** (`%s`) 位于 `(%d, %d, %d)` | 半径: `%d` 区块 | 基础分: `%.1f`\n",
-                        rec.name(), rec.factionId(), rec.center().getX(), rec.center().getY(), rec.center().getZ(),
-                        rec.radiusChunks(), rec.baseScore()));
-            }
-
             Files.writeString(dumpFile.toPath(), sb.toString(), StandardCharsets.UTF_8);
-
-            final int finalClusterCount = clusterCount;
-            source.sendSuccess(() -> Component.literal("§a[调试] 成功生成诊断快照！"), true);
-            source.sendSuccess(() -> Component.literal("§e文件已落盘至: §f" + dumpFile.getAbsolutePath()), false);
-            source.sendSuccess(() -> Component.literal(String.format("§7(汇总: %d 个聚类, %d 个自定义据点)",
-                    finalClusterCount, customTowns.size())), false);
+            source.sendSuccess(() -> Component.literal("§a[调试] 诊断快照已生成: §f" + dumpFile.getAbsolutePath()), true);
             return 1;
         } catch (Exception e) {
-            CivilAdventureMod.LOGGER.error("[civil_adventure][DebugDump] 导出诊断快照失败", e);
             source.sendFailure(Component.literal("§c导出诊断快照失败: " + e.getMessage()));
             return 0;
         }
@@ -338,9 +425,9 @@ public class CivilAdventureCommand {
         }
         CivilAdventureMod.CHANNEL.send(
             net.minecraftforge.network.PacketDistributor.PLAYER.with(() -> player),
-            new AdventureNotificationPayload(title, subtitle, colorRgb, 95)
+            new AdventureNotificationPayload(title, subtitle, colorRgb, 95, "minecraft:event.raid.horn")
         );
-        source.sendSuccess(() -> Component.literal("§a[调试] 已向客户端推送顶部 HUD 横幅通知。"), false);
+        source.sendSuccess(() -> Component.literal("§a[调试] 已推送 HUD 横幅通知。"), false);
         return 1;
     }
 }

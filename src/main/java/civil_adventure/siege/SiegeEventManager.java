@@ -36,6 +36,10 @@ public class SiegeEventManager extends SimpleJsonResourceReloadListener {
     private static final Map<ResourceLocation, SiegeEventDefinition> EVENTS = new ConcurrentHashMap<>();
     private static final Map<ResourceLocation, Long> EVENT_COOLDOWNS = new ConcurrentHashMap<>();
 
+    public static Collection<SiegeEventDefinition> getLoadedEvents() {
+        return Collections.unmodifiableCollection(EVENTS.values());
+    }
+
     public SiegeEventManager() {
         super(GSON, "adventure_siege_events");
     }

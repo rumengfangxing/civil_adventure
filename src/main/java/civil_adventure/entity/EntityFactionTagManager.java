@@ -1,12 +1,14 @@
 package civil_adventure.entity;
 
 import civil_adventure.CivilAdventureMod;
+import civil_adventure.block.SuppressorRegistry;
 import civil_adventure.cluster.MacroCluster;
 import civil_adventure.data.AdventureEntityLoader;
 import civil_adventure.data.EntityConfig;
-import civil_adventure.faction.FactionDefinition;
-import civil_adventure.faction.FactionRegistry;
+import civil_adventure.faction.*;
 import civil_adventure.faction.event.EntityFactionTagEvent;
+import civil_adventure.siege.HostileTownRecord;
+import civil_adventure.siege.HostileTownStorage;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
@@ -24,27 +26,26 @@ import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * 生物【是 / 非】Tag 注入与延时防抖租约管理器。
- * 遵循 2.0-FINAL 架构规范：
- * 1. 领地内：派系白名单生物打上 [是] Tag，非白名单生物打上 [非] Tag（含文明派系）。
- * 2. 动态移除施加延时防抖（Debounce Hysteresis），防止生物在领地边缘走动时造成高频增删 Tag 闪烁。
- * 3. 租约到期后安全剥离 Tag 与暂态属性加成，杜绝脏数据。
- * 4. 针对重登/重进存档/跨维度导致的持久化幽灵 Tag（如 civil_adventure:not_fungal 残留），
- *    在玩家登录与无租约 Tick 扫描时自动清扫孤儿派系标签。
+ * 双层增幅与生物【是 / 非】Tag 延时防抖租约管理器：
+ * - 第一层（冒险区增幅）：派系通用 dominant_buffs + 按实体 ID / 实体标签 / 记分板 Tag 匹配的 entity_buff_rules，
+ *   可同时施加属性、药水效果与临时记分板 Tag（离开领地后自动剥离）。
+ * - 第二层（敌对城镇增幅）：查询钉在当前冒险区聚类上的所有同派系敌对城镇（派系校验不通过则不生效），
+ *   多钉同时生效；同类属性/药水取最高值，不同方向/不同条目互补叠加；
+ *   自动剔除被附近压制器（SuppressorRegistry）镇压的城镇增幅条目！
  */
 public class EntityFactionTagManager {
 
-    /** 离开领地后的防抖缓冲延迟（tick），80 tick = 4 秒 */
     public static final int DEBOUNCE_GRACE_TICKS = 80;
 
-    /** 租约记录 */
     private static final class Lease {
         final LivingEntity entity;
         FactionDefinition faction;
         String attachedTag;
         boolean isWhitelisted;
         long lastActiveTick;
-        final Set<String> appliedAttrIds = new HashSet<>();
+        int lastBuffSignature = 0;
+        final Set<String> appliedAttrKeys = new HashSet<>();
+        final Set<String> appliedGrantTags = new HashSet<>();
 
         Lease(LivingEntity entity, FactionDefinition faction, String tag, boolean isWhitelisted, long tick) {
             this.entity = entity;
@@ -69,7 +70,6 @@ public class EntityFactionTagManager {
         if (level.getGameTime() % 10 != 0) return;
         long currentTick = level.getGameTime();
 
-        // 1. 扫描当前维度所有存活生物，更新或新建领地 Tag，并清扫无租约孤儿标签
         for (Entity entity : level.getAllEntities()) {
             if (!(entity instanceof LivingEntity living)) continue;
             if (!living.isAlive()) continue;
@@ -80,24 +80,19 @@ public class EntityFactionTagManager {
             if (cluster != null && cluster.hasDominance()) {
                 FactionDefinition dominant = cluster.getDominantFaction();
                 if (dominant != null) {
-                    processEntityInDominantCluster(living, dominant, currentTick);
+                    processEntityInDominantCluster(level, living, cluster, dominant, currentTick);
                     continue;
                 }
             }
 
-            // 不在任何显性统治领地内，且无活跃防抖租约：若仍残留任意派系 NBT 标签则立即清扫
             if (!activeLeases.containsKey(living.getUUID()) && !living.getTags().isEmpty()) {
                 scrubOrphanedFactionTags(living, null);
             }
         }
 
-        // 2. 检查离开领地的租约，执行防抖延时过期剥离
         cleanupExpiredLeases(level, currentTick);
     }
 
-    /**
-     * 玩家登录或切换维度后立即对账：清扫存档中可能残留的旧派系标签（如上次在感染区下线残留的 not_fungal）。
-     */
     public void reconcileOnLogin(LivingEntity entity, ServerLevel level) {
         if (entity == null || level == null) return;
         var scoreService = CivilAdventureMod.getScoreService();
@@ -107,16 +102,13 @@ public class EntityFactionTagManager {
         }
         MacroCluster cluster = scoreService.getClusterAt(level, entity.blockPosition());
         if (cluster != null && cluster.hasDominance() && cluster.getDominantFaction() != null) {
-            processEntityInDominantCluster(entity, cluster.getDominantFaction(), level.getGameTime());
+            processEntityInDominantCluster(level, entity, cluster, cluster.getDominantFaction(), level.getGameTime());
         } else {
             activeLeases.remove(entity.getUUID());
             scrubOrphanedFactionTags(entity, null);
         }
     }
 
-    /**
-     * 清扫实体身上残留的、不属于预期标签的所有已注册派系 isTag / notTag。
-     */
     private void scrubOrphanedFactionTags(LivingEntity entity, String keepTag) {
         Set<String> tags = entity.getTags();
         if (tags.isEmpty()) return;
@@ -138,13 +130,12 @@ public class EntityFactionTagManager {
         if (toRemove != null) {
             for (String stale : toRemove) {
                 entity.removeTag(stale);
-                CivilAdventureMod.LOGGER.debug("[civil_adventure][Step 6/EntityTag] 清扫实体 {} 残留的孤儿派系标签: [{}]",
-                        entity.getName().getString(), stale);
             }
         }
     }
 
-    private void processEntityInDominantCluster(LivingEntity entity, FactionDefinition dominant, long currentTick) {
+    private void processEntityInDominantCluster(ServerLevel level, LivingEntity entity,
+                                                MacroCluster cluster, FactionDefinition dominant, long currentTick) {
         UUID uuid = entity.getUUID();
         boolean whitelisted = dominant.isWhitelistedEntity(entity);
         String targetTag = whitelisted ? dominant.isTag() : dominant.notTag();
@@ -152,47 +143,31 @@ public class EntityFactionTagManager {
         Lease lease = activeLeases.get(uuid);
 
         if (lease == null) {
-            // 新进入领地：先清扫可能残留的其他派系孤儿 Tag，再附加新 Tag 并记录租约
             scrubOrphanedFactionTags(entity, targetTag);
             entity.addTag(targetTag);
             Lease newLease = new Lease(entity, dominant, targetTag, whitelisted, currentTick);
-
-            if (whitelisted) {
-                applyDominantBuffs(entity, dominant, newLease);
-            }
-
+            refreshTwoLayerBuffs(level, entity, cluster, dominant, whitelisted, newLease, true);
             activeLeases.put(uuid, newLease);
-            CivilAdventureMod.LOGGER.debug("[civil_adventure][Step 6/EntityTag] 实体 {} 进入 [{}] 领地，施加地缘标签: [{}] (白名单身份: {})",
-                    entity.getName().getString(), dominant.id(), targetTag, whitelisted);
             MinecraftForge.EVENT_BUS.post(new EntityFactionTagEvent.Attached(entity, dominant, List.of(targetTag)));
-
         } else {
-            // 已有租约：检查是否换了统治派系或身份
             if (!lease.attachedTag.equals(targetTag)) {
-                // 派系变更或身份变更：先剥离旧 Tag
                 entity.removeTag(lease.attachedTag);
-                removeDominantBuffs(entity, lease);
+                removeAllAppliedBuffs(entity, lease);
                 MinecraftForge.EVENT_BUS.post(new EntityFactionTagEvent.Removed(entity, lease.faction, List.of(lease.attachedTag)));
 
-                // 清扫其他可能残留的标签并赋予新 Tag
                 scrubOrphanedFactionTags(entity, targetTag);
                 entity.addTag(targetTag);
                 lease.faction = dominant;
                 lease.attachedTag = targetTag;
                 lease.isWhitelisted = whitelisted;
+                lease.lastBuffSignature = 0;
 
-                if (whitelisted) {
-                    applyDominantBuffs(entity, dominant, lease);
-                }
-                CivilAdventureMod.LOGGER.debug("[civil_adventure][Step 6/EntityTag] 实体 {} 身份变更，切换地缘标签为: [{}] (派系: {}, 白名单: {})",
-                        entity.getName().getString(), targetTag, dominant.id(), whitelisted);
+                refreshTwoLayerBuffs(level, entity, cluster, dominant, whitelisted, lease, true);
                 MinecraftForge.EVENT_BUS.post(new EntityFactionTagEvent.Attached(entity, dominant, List.of(targetTag)));
-            } else if (whitelisted && (currentTick % 60 == 0)) {
-                // 定期续期药水效果，防止长驻生物药水效果超时断档
-                applyDominantEffectsOnly(entity, dominant);
+            } else if (currentTick % 40 == 0) {
+                // 每 2 秒重评一次双层增幅（感知压制器开启/切换镇压条目、城镇升级或锚点消失）
+                refreshTwoLayerBuffs(level, entity, cluster, dominant, whitelisted, lease, false);
             }
-
-            // 续期租约（防抖重置）
             lease.touch(currentTick);
         }
     }
@@ -204,24 +179,19 @@ public class EntityFactionTagManager {
         while (it.hasNext()) {
             Map.Entry<UUID, Lease> entry = it.next();
             Lease lease = entry.getValue();
-
-            // 若本 tick 刚刚被领地扫描 touch 过，无需重复查询聚类
             if (lease.lastActiveTick == currentTick) continue;
 
-            // 1. 若实体已死亡或已从世界中彻底移除，立即清理
             if (!lease.entity.isAlive() || lease.entity.isRemoved()) {
                 lease.entity.removeTag(lease.attachedTag);
-                removeDominantBuffs(lease.entity, lease);
+                removeAllAppliedBuffs(lease.entity, lease);
                 it.remove();
                 continue;
             }
 
-            // 2. 关键防线：若实体当前不在本维度，跳过！（交由其所在维度的 tick 处理，严禁跨维度误杀）
             if (lease.entity.level() != level) {
                 continue;
             }
 
-            // 检查当前位置是否仍处于原领地
             BlockPos pos = lease.entity.blockPosition();
             MacroCluster cluster = CivilAdventureMod.getScoreService().getClusterAt(level, pos);
             boolean stillInZone = cluster != null && cluster.hasDominance() &&
@@ -233,105 +203,199 @@ public class EntityFactionTagManager {
                 continue;
             }
 
-            // 已离开领地：检查防抖缓冲期是否到期
             if (lease.isExpired(currentTick)) {
                 lease.entity.removeTag(lease.attachedTag);
-                removeDominantBuffs(lease.entity, lease);
+                removeAllAppliedBuffs(lease.entity, lease);
                 it.remove();
-                CivilAdventureMod.LOGGER.debug("[civil_adventure][Step 6/EntityTag] 实体 {} 离开领地防抖超时，剥离地缘标签: [{}]",
-                        lease.entity.getName().getString(), lease.attachedTag);
                 MinecraftForge.EVENT_BUS.post(new EntityFactionTagEvent.Removed(lease.entity, lease.faction, List.of(lease.attachedTag)));
             }
         }
     }
 
-    private void applyDominantBuffs(LivingEntity entity, FactionDefinition faction, Lease lease) {
-        String ns = "civil_adventure:buff:" + entity.getStringUUID();
+    // ===================================================================
+    //  双层增幅计算引擎（第一层冒险区 + 第二层敌对城镇多钉叠加 + 压制器镇压剔除）
+    // ===================================================================
+
+    private void refreshTwoLayerBuffs(ServerLevel level, LivingEntity entity, MacroCluster cluster,
+                                      FactionDefinition faction, boolean isWhitelisted, Lease lease, boolean forceApply) {
+        // 合并容器：同类属性 (attrId|op) 取最大幅度，同类药水 (effId) 取最高等级
+        Map<String, EntityConfig.AttrMod> mergedAttrs = new LinkedHashMap<>();
+        Map<String, EntityConfig.EffectDef> mergedEffects = new LinkedHashMap<>();
+        Set<String> mergedGrantTags = new LinkedHashSet<>();
+
+        // ── 第一层：冒险区增幅（仅白名单生物吃派系通用增幅；精细规则按匹配条件生效） ──
         ResourceLocation entityKey = BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType());
         String entityId = entityKey != null ? entityKey.toString() : "";
 
-        // 优先检查是否有针对该实体的专属配置 (兼容精细化实体配置，所有白名单生物均可按需配置)
-        EntityConfig customConfig = AdventureEntityLoader.getConfig(entityId);
-        List<EntityConfig.AttrMod> attrs = (customConfig != null && !customConfig.attributes().isEmpty())
-                ? customConfig.attributes()
-                : faction.attributeModifiers();
+        boolean matchedSpecificRule = false;
+        for (EntityBuffRule rule : faction.entityBuffRules()) {
+            if (rule.matches(entity)) {
+                matchedSpecificRule = true;
+                for (EntityConfig.AttrMod a : rule.attributes()) mergeAttrHighest(mergedAttrs, a);
+                for (EntityConfig.EffectDef e : rule.effects()) mergeEffectHighest(mergedEffects, e);
+                mergedGrantTags.addAll(rule.grantTags());
+            }
+        }
 
-        List<EntityConfig.EffectDef> effects = (customConfig != null && !customConfig.effects().isEmpty())
-                ? customConfig.effects()
-                : faction.potionEffects();
+        if (isWhitelisted && !matchedSpecificRule) {
+            EntityConfig legacyCustom = AdventureEntityLoader.getConfig(entityId);
+            List<EntityConfig.AttrMod> baseAttrs = (legacyCustom != null && !legacyCustom.attributes().isEmpty())
+                    ? legacyCustom.attributes()
+                    : faction.attributeModifiers();
+            List<EntityConfig.EffectDef> baseEffects = (legacyCustom != null && !legacyCustom.effects().isEmpty())
+                    ? legacyCustom.effects()
+                    : faction.potionEffects();
+            for (EntityConfig.AttrMod a : baseAttrs) mergeAttrHighest(mergedAttrs, a);
+            for (EntityConfig.EffectDef e : baseEffects) mergeEffectHighest(mergedEffects, e);
+        }
 
+        // ── 第二层：钉在本冒险区聚类上的所有同派系敌对城镇（派系校验通过即多钉并存生效） ──
+        List<HostileTownRecord> pinnedTowns = HostileTownStorage.get(level).getTownsInCluster(cluster, faction.id());
+        if (!pinnedTowns.isEmpty()) {
+            Set<String> jammedAtEntity = SuppressorRegistry.getJammedBuffIdsAt(level, entity.blockPosition());
+            for (HostileTownRecord town : pinnedTowns) {
+                TownDirectionDef dirDef = faction.getTownDirection(town.directionId());
+                if (dirDef == null) continue;
+                Set<String> jammedAtTown = SuppressorRegistry.getJammedBuffIdsAt(level, town.epicenter());
+
+                for (TownBuffEntry buff : dirDef.getBuffsForTier(town.tier())) {
+                    if (!buff.appliesTo(isWhitelisted)) continue;
+                    // 若该增幅条目正被压制器镇压（覆盖实体或覆盖城镇点位），立即跳过切断！
+                    if (jammedAtEntity.contains(buff.id()) || jammedAtTown.contains(buff.id())) {
+                        continue;
+                    }
+                    for (EntityConfig.AttrMod a : buff.attributes()) mergeAttrHighest(mergedAttrs, a);
+                    for (EntityConfig.EffectDef e : buff.effects()) mergeEffectHighest(mergedEffects, e);
+                    mergedGrantTags.addAll(buff.grantTags());
+                }
+            }
+        }
+
+        int signature = computeBuffSignature(mergedAttrs, mergedGrantTags);
+        if (forceApply || signature != lease.lastBuffSignature) {
+            applyAttributesAndTags(entity, lease, mergedAttrs, mergedGrantTags);
+            lease.lastBuffSignature = signature;
+        }
+
+        // 药水效果每次续期以维持不中断
+        for (EntityConfig.EffectDef effDef : mergedEffects.values()) {
+            try {
+                MobEffect effect = BuiltInRegistries.MOB_EFFECT.get(new ResourceLocation(effDef.effectId()));
+                if (effect == null) continue;
+                entity.addEffect(new MobEffectInstance(effect, Math.max(80, effDef.duration()), effDef.amplifier(), false, false));
+            } catch (Exception ignored) {}
+        }
+    }
+
+    private static void mergeAttrHighest(Map<String, EntityConfig.AttrMod> map, EntityConfig.AttrMod candidate) {
+        if (candidate == null || candidate.attributeId() == null) return;
+        String key = candidate.attributeId() + "|" + candidate.operation().name();
+        EntityConfig.AttrMod existing = map.get(key);
+        if (existing == null || Math.abs(candidate.modifier()) > Math.abs(existing.modifier())) {
+            map.put(key, candidate);
+        }
+    }
+
+    private static void mergeEffectHighest(Map<String, EntityConfig.EffectDef> map, EntityConfig.EffectDef candidate) {
+        if (candidate == null || candidate.effectId() == null) return;
+        EntityConfig.EffectDef existing = map.get(candidate.effectId());
+        if (existing == null || candidate.amplifier() > existing.amplifier()
+                || (candidate.amplifier() == existing.amplifier() && candidate.duration() > existing.duration())) {
+            map.put(candidate.effectId(), candidate);
+        }
+    }
+
+    private static int computeBuffSignature(Map<String, EntityConfig.AttrMod> attrs, Set<String> grantTags) {
+        int h = 1;
+        for (Map.Entry<String, EntityConfig.AttrMod> e : attrs.entrySet()) {
+            h = 31 * h + e.getKey().hashCode();
+            h = 31 * h + Double.hashCode(e.getValue().modifier());
+        }
+        h = 31 * h + grantTags.hashCode();
+        return h;
+    }
+
+    private void applyAttributesAndTags(LivingEntity entity, Lease lease,
+                                        Map<String, EntityConfig.AttrMod> mergedAttrs, Set<String> mergedGrantTags) {
+        String ns = "civil_adventure:buff:" + entity.getStringUUID();
         float prevMax = entity.getMaxHealth();
         float prevHealth = entity.getHealth();
         boolean wasFullHealth = prevHealth >= prevMax - 0.01f;
 
-        for (EntityConfig.AttrMod attrDef : attrs) {
-            try {
-                ResourceLocation attrId = new ResourceLocation(attrDef.attributeId());
-                Attribute attribute = BuiltInRegistries.ATTRIBUTE.get(attrId);
-                if (attribute == null) continue;
+        // 1. 移除不再有效的旧属性修饰符
+        for (String oldKey : List.copyOf(lease.appliedAttrKeys)) {
+            if (!mergedAttrs.containsKey(oldKey)) {
+                removeSingleAttr(entity, ns, oldKey);
+                lease.appliedAttrKeys.remove(oldKey);
+            }
+        }
 
+        // 2. 应用当前生效的属性修饰符
+        for (Map.Entry<String, EntityConfig.AttrMod> e : mergedAttrs.entrySet()) {
+            String key = e.getKey();
+            EntityConfig.AttrMod attrDef = e.getValue();
+            try {
+                Attribute attribute = BuiltInRegistries.ATTRIBUTE.get(new ResourceLocation(attrDef.attributeId()));
+                if (attribute == null) continue;
                 AttributeInstance inst = entity.getAttribute(attribute);
                 if (inst == null) continue;
 
-                UUID modId = UUID.nameUUIDFromBytes((ns + ":" + attrDef.attributeId()).getBytes());
+                UUID modId = UUID.nameUUIDFromBytes((ns + ":" + key).getBytes());
                 inst.removeModifier(modId);
                 if (attrDef.modifier() != 0.0) {
                     inst.addTransientModifier(new AttributeModifier(
-                            modId, "civil_adventure_dominant_buff", attrDef.modifier(), attrDef.operation()));
+                            modId, "civil_adventure_two_layer_buff", attrDef.modifier(), attrDef.operation()));
                 }
-                lease.appliedAttrIds.add(attrDef.attributeId());
+                lease.appliedAttrKeys.add(key);
             } catch (Exception ignored) {}
         }
 
-        // 同步抬升最大生命值带来的当前生命值，避免满血怪物变残血
         float newMax = entity.getMaxHealth();
         if (newMax > prevMax) {
             entity.setHealth(wasFullHealth ? newMax : Math.min(newMax, prevHealth * (newMax / prevMax)));
+        } else if (entity.getHealth() > newMax) {
+            entity.setHealth(newMax);
         }
 
-        for (EntityConfig.EffectDef effDef : effects) {
-            try {
-                ResourceLocation effId = new ResourceLocation(effDef.effectId());
-                MobEffect effect = BuiltInRegistries.MOB_EFFECT.get(effId);
-                if (effect == null) continue;
-                entity.addEffect(new MobEffectInstance(effect, effDef.duration(), effDef.amplifier(), false, false));
-            } catch (Exception ignored) {}
+        // 3. 同步临时记分板 grantTags
+        for (String oldTag : List.copyOf(lease.appliedGrantTags)) {
+            if (!mergedGrantTags.contains(oldTag)) {
+                entity.removeTag(oldTag);
+                lease.appliedGrantTags.remove(oldTag);
+            }
         }
-    }
-
-    private void applyDominantEffectsOnly(LivingEntity entity, FactionDefinition faction) {
-        ResourceLocation entityKey = BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType());
-        String entityId = entityKey != null ? entityKey.toString() : "";
-        EntityConfig customConfig = AdventureEntityLoader.getConfig(entityId);
-        List<EntityConfig.EffectDef> effects = (customConfig != null && !customConfig.effects().isEmpty())
-                ? customConfig.effects()
-                : faction.potionEffects();
-
-        for (EntityConfig.EffectDef effDef : effects) {
-            try {
-                ResourceLocation effId = new ResourceLocation(effDef.effectId());
-                MobEffect effect = BuiltInRegistries.MOB_EFFECT.get(effId);
-                if (effect == null) continue;
-                entity.addEffect(new MobEffectInstance(effect, effDef.duration(), effDef.amplifier(), false, false));
-            } catch (Exception ignored) {}
+        for (String newTag : mergedGrantTags) {
+            if (lease.appliedGrantTags.add(newTag)) {
+                entity.addTag(newTag);
+            }
         }
     }
 
-    private void removeDominantBuffs(LivingEntity entity, Lease lease) {
+    private void removeSingleAttr(LivingEntity entity, String ns, String key) {
+        try {
+            int sep = key.indexOf('|');
+            String attrId = sep > 0 ? key.substring(0, sep) : key;
+            Attribute attribute = BuiltInRegistries.ATTRIBUTE.get(new ResourceLocation(attrId));
+            if (attribute == null) return;
+            AttributeInstance inst = entity.getAttribute(attribute);
+            if (inst == null) return;
+            UUID modId = UUID.nameUUIDFromBytes((ns + ":" + key).getBytes());
+            inst.removeModifier(modId);
+        } catch (Exception ignored) {}
+    }
+
+    private void removeAllAppliedBuffs(LivingEntity entity, Lease lease) {
         String ns = "civil_adventure:buff:" + entity.getStringUUID();
-        for (String attrId : lease.appliedAttrIds) {
-            try {
-                Attribute attribute = BuiltInRegistries.ATTRIBUTE.get(new ResourceLocation(attrId));
-                if (attribute == null) continue;
-                AttributeInstance inst = entity.getAttribute(attribute);
-                if (inst == null) continue;
-                UUID modId = UUID.nameUUIDFromBytes((ns + ":" + attrId).getBytes());
-                inst.removeModifier(modId);
-            } catch (Exception ignored) {}
+        for (String key : lease.appliedAttrKeys) {
+            removeSingleAttr(entity, ns, key);
         }
-        lease.appliedAttrIds.clear();
+        lease.appliedAttrKeys.clear();
 
-        // 钳制超出最大生命值的残余血量
+        for (String gt : lease.appliedGrantTags) {
+            entity.removeTag(gt);
+        }
+        lease.appliedGrantTags.clear();
+
         if (entity.getHealth() > entity.getMaxHealth()) {
             entity.setHealth(entity.getMaxHealth());
         }
@@ -351,7 +415,7 @@ public class EntityFactionTagManager {
         Lease removed = activeLeases.remove(uuid);
         if (removed != null && removed.entity.isAlive()) {
             removed.entity.removeTag(removed.attachedTag);
-            removeDominantBuffs(removed.entity, removed);
+            removeAllAppliedBuffs(removed.entity, removed);
         }
     }
 
@@ -359,7 +423,7 @@ public class EntityFactionTagManager {
         for (Lease lease : activeLeases.values()) {
             if (lease.entity.isAlive()) {
                 lease.entity.removeTag(lease.attachedTag);
-                removeDominantBuffs(lease.entity, lease);
+                removeAllAppliedBuffs(lease.entity, lease);
             }
         }
         activeLeases.clear();

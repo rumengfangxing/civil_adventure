@@ -5,6 +5,7 @@ import net.minecraft.core.Holder;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.tags.TagKey;
+import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.block.Block;
@@ -14,19 +15,19 @@ import java.util.*;
 
 /**
  * 派系完整规格定义。
- * 遵循 2.0-FINAL 架构规范：
- * - 紧凑 byte 索引
- * - 独立危险方块列表与权重
- * - 关联冒险区结构 (Structures)、按结构独立初始分 (structure_scores) 与默认兜底分
- * - 是 / 非 (is / not) Tags
- * - 实体白名单 (tags + entity types)
- * - 优势增益属性与药水效果
- * - 地缘易帜优势态标语与广播效果 (dominance broadcast)
+ * 涵盖：
+ * - 紧凑 byte 索引与危险方块权重
+ * - 关联自然结构与独立初始分 (structure_scores)
+ * - 敌对城镇锚点规格 (TownAnchorSpec)
+ * - 第一层冒险区增幅（通用 dominant_buffs + 精细 entity_buff_rules）
+ * - 第二层敌对城镇宏观发展方向 (townDirections)、阶位分数区间 (townTierThresholds) 与死亡分数触发器 (townScoreTriggers)
+ * - 按确立途径区分的城镇通知模板 (townNotifications)
  */
 public final class FactionDefinition {
 
     public static final ResourceLocation CIVILIZATION_ID = new ResourceLocation("civil", "civilization");
     public static final ResourceLocation ADVENTURE_ID = new ResourceLocation("civil_adventure", "adventure");
+    public static final float[] DEFAULT_TIER_THRESHOLDS = new float[]{0.0f, 500.0f, 1500.0f, 3000.0f};
 
     private final ResourceLocation id;
     private final byte index;
@@ -50,6 +51,14 @@ public final class FactionDefinition {
     private final String dominanceSlogan;
     private final String dominanceSound;
 
+    // ── 新一代敌对城镇与双层增幅体系字段 ──
+    private final TownAnchorSpec anchorSpec;
+    private final List<EntityBuffRule> entityBuffRules;
+    private final List<TownDirectionDef> townDirections;
+    private final float[] townTierThresholds;
+    private final List<TownScoreTrigger> townScoreTriggers;
+    private final Map<String, TownNotificationTemplate> townNotifications;
+
     public FactionDefinition(
             ResourceLocation id,
             byte index,
@@ -71,7 +80,8 @@ public final class FactionDefinition {
         this(id, index, nameTranslationKey, colorRgb, minDominanceScore, isTag, notTag,
                 entityWhitelistTags, entityWhitelistTypes, blockWeights, blockTags,
                 structureIds, structureTags, Map.of(), structureBaseScore, attributeModifiers, potionEffects,
-                null, null, null);
+                null, null, null,
+                TownAnchorSpec.EMPTY, List.of(), List.of(), DEFAULT_TIER_THRESHOLDS, List.of(), Map.of());
     }
 
     public FactionDefinition(
@@ -98,7 +108,8 @@ public final class FactionDefinition {
         this(id, index, nameTranslationKey, colorRgb, minDominanceScore, isTag, notTag,
                 entityWhitelistTags, entityWhitelistTypes, blockWeights, blockTags,
                 structureIds, structureTags, Map.of(), structureBaseScore, attributeModifiers, potionEffects,
-                dominanceTitle, dominanceSlogan, dominanceSound);
+                dominanceTitle, dominanceSlogan, dominanceSound,
+                TownAnchorSpec.EMPTY, List.of(), List.of(), DEFAULT_TIER_THRESHOLDS, List.of(), Map.of());
     }
 
     public FactionDefinition(
@@ -123,6 +134,41 @@ public final class FactionDefinition {
             String dominanceSlogan,
             String dominanceSound
     ) {
+        this(id, index, nameTranslationKey, colorRgb, minDominanceScore, isTag, notTag,
+                entityWhitelistTags, entityWhitelistTypes, blockWeights, blockTags,
+                structureIds, structureTags, structureScores, structureBaseScore, attributeModifiers, potionEffects,
+                dominanceTitle, dominanceSlogan, dominanceSound,
+                TownAnchorSpec.EMPTY, List.of(), List.of(), DEFAULT_TIER_THRESHOLDS, List.of(), Map.of());
+    }
+
+    public FactionDefinition(
+            ResourceLocation id,
+            byte index,
+            String nameTranslationKey,
+            int colorRgb,
+            double minDominanceScore,
+            String isTag,
+            String notTag,
+            Set<TagKey<EntityType<?>>> entityWhitelistTags,
+            Set<EntityType<?>> entityWhitelistTypes,
+            Map<Block, Double> blockWeights,
+            List<TagKey<Block>> blockTags,
+            Set<ResourceLocation> structureIds,
+            Set<TagKey<Structure>> structureTags,
+            Map<ResourceLocation, Double> structureScores,
+            double structureBaseScore,
+            List<EntityConfig.AttrMod> attributeModifiers,
+            List<EntityConfig.EffectDef> potionEffects,
+            String dominanceTitle,
+            String dominanceSlogan,
+            String dominanceSound,
+            TownAnchorSpec anchorSpec,
+            List<EntityBuffRule> entityBuffRules,
+            List<TownDirectionDef> townDirections,
+            float[] townTierThresholds,
+            List<TownScoreTrigger> townScoreTriggers,
+            Map<String, TownNotificationTemplate> townNotifications
+    ) {
         this.id = id;
         this.index = index;
         this.nameTranslationKey = nameTranslationKey;
@@ -143,6 +189,14 @@ public final class FactionDefinition {
         this.dominanceTitle = dominanceTitle;
         this.dominanceSlogan = dominanceSlogan;
         this.dominanceSound = dominanceSound;
+        this.anchorSpec = anchorSpec != null ? anchorSpec : TownAnchorSpec.EMPTY;
+        this.entityBuffRules = entityBuffRules != null ? List.copyOf(entityBuffRules) : List.of();
+        this.townDirections = townDirections != null ? List.copyOf(townDirections) : List.of();
+        this.townTierThresholds = (townTierThresholds != null && townTierThresholds.length > 0)
+                ? Arrays.copyOf(townTierThresholds, townTierThresholds.length)
+                : DEFAULT_TIER_THRESHOLDS;
+        this.townScoreTriggers = townScoreTriggers != null ? List.copyOf(townScoreTriggers) : List.of();
+        this.townNotifications = townNotifications != null ? Map.copyOf(townNotifications) : Map.of();
     }
 
     public ResourceLocation id() { return id; }
@@ -158,6 +212,66 @@ public final class FactionDefinition {
     public Set<TagKey<Structure>> structureTags() { return structureTags; }
     public Map<ResourceLocation, Double> structureScores() { return structureScores; }
     public double structureBaseScore() { return structureBaseScore; }
+
+    public TownAnchorSpec anchorSpec() { return anchorSpec; }
+    public List<EntityBuffRule> entityBuffRules() { return entityBuffRules; }
+    public List<TownDirectionDef> townDirections() { return townDirections; }
+    public float[] townTierThresholds() { return townTierThresholds; }
+    public List<TownScoreTrigger> townScoreTriggers() { return townScoreTriggers; }
+    public Map<String, TownNotificationTemplate> townNotifications() { return townNotifications; }
+
+    /**
+     * 按配置区间计算城镇阶位（1 起步）。
+     */
+    public int computeTownTier(float score) {
+        int tier = 1;
+        for (int i = 1; i < townTierThresholds.length; i++) {
+            if (score >= townTierThresholds[i]) {
+                tier = i + 1;
+            }
+        }
+        return tier;
+    }
+
+    /**
+     * 按 ID 查找宏观发展方向定义。
+     */
+    public TownDirectionDef getTownDirection(String directionId) {
+        if (directionId == null || directionId.isEmpty()) return null;
+        for (TownDirectionDef dir : townDirections) {
+            if (dir.id().equalsIgnoreCase(directionId)) {
+                return dir;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 按权重随机抽取一个宏观发展方向。
+     */
+    public TownDirectionDef rollTownDirection(RandomSource random) {
+        if (townDirections.isEmpty()) return null;
+        if (townDirections.size() == 1) return townDirections.get(0);
+        double totalWeight = 0.0;
+        for (TownDirectionDef dir : townDirections) {
+            totalWeight += Math.max(0.01, dir.weight());
+        }
+        double roll = random.nextDouble() * totalWeight;
+        double acc = 0.0;
+        for (TownDirectionDef dir : townDirections) {
+            acc += Math.max(0.01, dir.weight());
+            if (roll <= acc) return dir;
+        }
+        return townDirections.get(townDirections.size() - 1);
+    }
+
+    /**
+     * 获取指定确立途径的城镇通知模板（未配置时返回 null，由调用方回退默认模板）。
+     */
+    public TownNotificationTemplate getTownNotification(String originKey) {
+        if (originKey == null) return null;
+        return townNotifications.get(originKey.toLowerCase());
+    }
 
     /**
      * 获取指定结构的初始基础分：优先读取数据包 structure_scores 中的专属配置，未配置时回退到派系默认 structureBaseScore。
@@ -204,6 +318,7 @@ public final class FactionDefinition {
         if (isCivilization()) return "文明派系";
         if (isAdventure()) return "灾厄派系";
         if (id.getPath().contains("fungal") || id.getPath().contains("spore")) return "感染派系";
+        if (id.getPath().contains("illager")) return "灾厄派系";
         return id.getPath();
     }
 
@@ -238,7 +353,6 @@ public final class FactionDefinition {
             if (type.is(tag)) return true;
         }
 
-        // 文明派系默认 fallback: 玩家、村民、铁傀儡、以及非怪物
         if (isCivilization()) {
             if (entity instanceof net.minecraft.world.entity.player.Player ||
                 entity instanceof net.minecraft.world.entity.npc.Villager ||
@@ -248,7 +362,6 @@ public final class FactionDefinition {
             return !(entity instanceof net.minecraft.world.entity.monster.Monster);
         }
 
-        // 默认灾厄派系 fallback: 仅限灾厄村民(掠夺者/卫道士/唤魔者/幻术师)、劫掠兽、恼鬼、女巫
         if (isAdventure()) {
             return entity instanceof net.minecraft.world.entity.monster.AbstractIllager ||
                    entity instanceof net.minecraft.world.entity.monster.Ravager ||
@@ -259,12 +372,10 @@ public final class FactionDefinition {
         return false;
     }
 
-    /** 是否有任意危险方块或标签 */
     public boolean hasAnyBlocks() {
         return !blockWeights.isEmpty() || !blockTags.isEmpty();
     }
 
-    /** 检查方块是否属于本派系的危险方块 */
     public boolean hasBlockWeight(Block block) {
         if (block == null) return false;
         if (blockWeights.containsKey(block)) return true;
@@ -277,7 +388,6 @@ public final class FactionDefinition {
         return false;
     }
 
-    /** 获取方块对应的分值权重，若不属于本派系返回 0.0 */
     public double getBlockWeight(Block block) {
         if (block == null) return 0.0;
         Double w = blockWeights.get(block);

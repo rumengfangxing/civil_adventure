@@ -1,0 +1,7 @@
+{
+  "variants": {
+    "": {
+      "model": "civil_adventure:block/world_terminal"
+    }
+  }
+}

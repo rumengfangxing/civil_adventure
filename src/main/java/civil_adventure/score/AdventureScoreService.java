@@ -761,7 +761,8 @@ public class AdventureScoreService {
             ));
         }
 
-        AdventureClusterSyncPayload pkt = new AdventureClusterSyncPayload(dim, factions, dominanceMap);
+        List<AdventureClusterSyncPayload.TownPinInfo> townPins = collectTownPins(level);
+        AdventureClusterSyncPayload pkt = new AdventureClusterSyncPayload(dim, factions, dominanceMap, townPins);
         for (ServerPlayer player : level.players()) {
             CivilAdventureMod.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), pkt);
         }
@@ -780,9 +781,27 @@ public class AdventureScoreService {
                 ));
             }
 
-            AdventureClusterSyncPayload pkt = new AdventureClusterSyncPayload(dim, factions, dominanceMap);
+            List<AdventureClusterSyncPayload.TownPinInfo> townPins = collectTownPins(level);
+            AdventureClusterSyncPayload pkt = new AdventureClusterSyncPayload(dim, factions, dominanceMap, townPins);
             CivilAdventureMod.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), pkt);
         }
+    }
+
+    private List<AdventureClusterSyncPayload.TownPinInfo> collectTownPins(ServerLevel level) {
+        List<AdventureClusterSyncPayload.TownPinInfo> pins = new ArrayList<>();
+        for (civil_adventure.siege.HostileTownRecord town : civil_adventure.siege.HostileTownStorage.get(level).getActiveTowns()) {
+            FactionDefinition fac = FactionRegistry.getById(town.factionId());
+            String facName = fac != null ? fac.getDisplayName() : town.factionId().getPath();
+            int color = fac != null ? fac.colorRgb() : 0xE53935;
+            var dirDef = fac != null ? fac.getTownDirection(town.directionId()) : null;
+            String dirName = dirDef != null ? dirDef.displayName() : town.directionId();
+            pins.add(new AdventureClusterSyncPayload.TownPinInfo(
+                    town.id(), town.name(), town.factionId().toString(), facName, color,
+                    town.epicenter().getX(), town.epicenter().getY(), town.epicenter().getZ(),
+                    town.tier(), dirName, town.anchors().size(), town.anchorlessManaged()
+            ));
+        }
+        return pins;
     }
 
     public void onReload(Iterable<ServerLevel> levels) {

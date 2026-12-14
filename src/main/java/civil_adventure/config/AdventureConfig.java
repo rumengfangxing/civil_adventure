@@ -21,6 +21,10 @@ public class AdventureConfig {
     public static final ForgeConfigSpec.DoubleValue SUPPRESS_FIXED;
     public static final ForgeConfigSpec.IntValue SUPPRESS_INTERVAL;
     public static final ForgeConfigSpec.IntValue SUPPRESS_RADIUS;
+    public static final ForgeConfigSpec.ConfigValue<String> SUPPRESSOR_COST_ITEM;
+    public static final ForgeConfigSpec.IntValue SUPPRESSOR_BUFF_COST;
+    public static final ForgeConfigSpec.IntValue SUPPRESSOR_SPREAD_COST;
+    public static final ForgeConfigSpec.IntValue SUPPRESSOR_TUNING_TICKS;
     public static final ForgeConfigSpec.ConfigValue<java.util.List<? extends String>> IGNORED_FACTIONS;
 
     static {
@@ -61,24 +65,24 @@ public class AdventureConfig {
 
         builder.pop();
 
-        builder.comment("Xaeros 透明度与大地图遮罩");
+        builder.comment("Xaeros 透明度与大地图遮罩（默认柔和半透明，可自由调整）");
         builder.push("xaeros_alpha");
 
         XAEROS_ALPHA = builder
-            .comment("冒险区小地图不透明度 (0-255, 255=完全不透明，消去地表可视性)")
-            .defineInRange("alpha", 255, 0, 255);
+            .comment("冒险区小地图不透明度 (0-255, 默认 115 半透明)")
+            .defineInRange("alpha", 115, 0, 255);
 
         MAP_OVERLAY_OPACITY = builder
-            .comment("战术大地图 CoreShader 遮罩不透明度 (0.0-1.0, 1.0=完全实心不透明消去地形可视性)")
-            .defineInRange("map_overlay_opacity", 1.0, 0.0, 1.0);
+            .comment("战术大地图遮罩不透明度 (0.0-1.0, 默认 0.45 半透明)")
+            .defineInRange("map_overlay_opacity", 0.45, 0.0, 1.0);
 
         builder.pop();
 
-        builder.comment("大地图 CoreShader 战术覆层");
+        builder.comment("大地图战术覆层");
         builder.push("map_overlay");
 
         WORLDMAP_SHADER_ENABLED = builder
-            .comment("是否启用 Xaero 大地图 GPU 着色器覆层")
+            .comment("是否启用 Xaero 大地图战术覆层与敌对城镇图钉")
             .define("enabled", true);
 
         SCOUT_RADIUS_CHUNKS = builder
@@ -95,7 +99,7 @@ public class AdventureConfig {
         builder.push("hud");
 
         ADVENTURE_HUD_ENABLED = builder
-            .comment("进入/离开冒险区时显示提示")
+            .comment("启用敌对城镇确立/攻克 HUD 提示")
             .define("enabled", true);
 
         builder.pop();
@@ -117,27 +121,43 @@ public class AdventureConfig {
 
         builder.pop();
 
-        builder.comment("冒险区压制方块");
+        builder.comment("冒险区战术压制器（按效果一次性消耗，时间仅为调谐启动过程）");
         builder.push("suppressor");
 
         SUPPRESS_PERCENT = builder
-            .comment("每次压制削减的百分比（0.01 = 1%）")
+            .comment("兼容保留：每次压制削减的百分比")
             .defineInRange("percent", 0.01, 0.0, 1.0);
 
         SUPPRESS_FIXED = builder
-            .comment("每次压制削减的固定分数")
+            .comment("兼容保留：每次压制削减的固定分数")
             .defineInRange("fixed", 3.0, 0.0, 1000.0);
 
         SUPPRESS_INTERVAL = builder
-            .comment("压制动作间隔（tick），20 tick = 1 秒")
-            .defineInRange("interval_ticks", 100, 10, 12000);
+            .comment("压制器侦测与干扰场心跳间隔（tick）")
+            .defineInRange("interval_ticks", 60, 10, 12000);
 
         SUPPRESS_RADIUS = builder
-            .comment("压制影响半径（区块）")
-            .defineInRange("radius_chunks", 4, 1, 32);
+            .comment("压制器侦测与战术干扰半径（区块），6 = 96 格")
+            .defineInRange("radius_chunks", 6, 1, 32);
+
+        SUPPRESSOR_COST_ITEM = builder
+            .comment("压制器默认消耗品物品 ID（按自选镇压条目与封锁蔓延一次性结算）")
+            .define("cost_item", "minecraft:amethyst_shard");
+
+        SUPPRESSOR_BUFF_COST = builder
+            .comment("每自选镇压 1 条城镇增幅默认消耗的物品数量")
+            .defineInRange("buff_cost_count", 2, 0, 64);
+
+        SUPPRESSOR_SPREAD_COST = builder
+            .comment("开启“封锁蔓延”默认消耗的物品数量")
+            .defineInRange("spread_block_cost_count", 4, 0, 64);
+
+        SUPPRESSOR_TUNING_TICKS = builder
+            .comment("压制器调谐启动过程时长（tick，20 tick = 1 秒；启动完成后持续维持，不再按时间耗材）")
+            .defineInRange("tuning_ticks", 100, 10, 2400);
 
         IGNORED_FACTIONS = builder
-            .comment("压制方块忽略的派系白名单（不压制这些派系，如特定友好生态）")
+            .comment("压制方块忽略的派系白名单")
             .defineListAllowEmpty("ignored_factions", java.util.List.of(), o -> o instanceof String);
 
         builder.pop();
@@ -147,7 +167,6 @@ public class AdventureConfig {
 
     public static final ForgeConfigSpec SPEC;
 
-    /** 将 hex 色字符串 (#RRGGBB 或 RRGGBB) 转为 int ARGB */
     public static int parseHexColor(String hex) {
         if (hex.startsWith("#")) hex = hex.substring(1);
         if (hex.length() == 6) hex = "FF" + hex;
