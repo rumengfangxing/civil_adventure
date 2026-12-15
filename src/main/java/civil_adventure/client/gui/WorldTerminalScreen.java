@@ -45,17 +45,17 @@ public class WorldTerminalScreen extends Screen {
 
     public void refreshAfterSync() {
         this.lastRenderedRevision = ClientClusterCache.getTerminalRevision(dimension);
-        rebuildWidgets();
+        refreshWidgets();
     }
 
     @Override
     protected void init() {
         this.panelX = (this.width - this.panelW) / 2;
         this.panelY = (this.height - this.panelH) / 2;
-        rebuildWidgets();
+        refreshWidgets();
     }
 
-    private void rebuildWidgets() {
+    private void refreshWidgets() {
         this.clearWidgets();
 
         // 录入本地情报（按 <= 200 区块/包分批发送，规避 32KB C2S 封包上限）
@@ -99,13 +99,13 @@ public class WorldTerminalScreen extends Screen {
         if (page > maxPage) page = maxPage;
 
         Button prevBtn = Button.builder(Component.literal("<"), btn -> {
-            if (page > 0) { page--; rebuildWidgets(); }
+            if (page > 0) { page--; refreshWidgets(); }
         }).bounds(panelX + 218, panelY + panelH - 28, 22, 20).build();
         prevBtn.active = page > 0;
         this.addRenderableWidget(prevBtn);
 
         Button nextBtn = Button.builder(Component.literal(">"), btn -> {
-            if (page < maxPage) { page++; rebuildWidgets(); }
+            if (page < maxPage) { page++; refreshWidgets(); }
         }).bounds(panelX + 244, panelY + panelH - 28, 22, 20).build();
         nextBtn.active = page < maxPage;
         this.addRenderableWidget(nextBtn);
@@ -127,7 +127,7 @@ public class WorldTerminalScreen extends Screen {
         long rev = ClientClusterCache.getTerminalRevision(dimension);
         if (lastRenderedRevision != rev) {
             lastRenderedRevision = rev;
-            rebuildWidgets();
+            refreshWidgets();
         }
         int chunkCount = ClientClusterCache.getTerminalChunkCount(dimension);
         List<WorldTerminalStorage.RecordedTownIntel> towns = ClientClusterCache.getTerminalTowns(dimension);
