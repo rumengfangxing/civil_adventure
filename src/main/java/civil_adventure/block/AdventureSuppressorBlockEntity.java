@@ -99,7 +99,7 @@ public class AdventureSuppressorBlockEntity extends BlockEntity implements GeoBl
         }
 
         // MODE_ACTIVE：按配置周期确保干扰场持续在线
-        int syncPeriod = Math.max(10, AdventureConfig.SUPPRESSOR_INTERVAL.get());
+        int syncPeriod = Math.max(10, AdventureConfig.SUPPRESS_INTERVAL.get());
         if (serverLevel.getGameTime() % syncPeriod == 0) {
             syncJammerRegistry(serverLevel);
         }

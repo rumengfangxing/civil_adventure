@@ -43,10 +43,10 @@ public class SuppressorScreen extends Screen {
     protected void init() {
         this.panelX = (this.width - this.panelW) / 2;
         this.panelY = (this.height - this.panelH) / 2;
-        rebuildWidgets();
+        refreshWidgets();
     }
 
-    private void rebuildWidgets() {
+    private void refreshWidgets() {
         this.clearWidgets();
 
         // 右侧：可镇压增幅条目勾选列表（最多展示前 5 条，紧凑排布）
@@ -62,7 +62,7 @@ public class SuppressorScreen extends Screen {
             this.addRenderableWidget(Button.builder(Component.literal(label), btn -> {
                 if (selectedBuffs.contains(buffId)) selectedBuffs.remove(buffId);
                 else selectedBuffs.add(buffId);
-                rebuildWidgets();
+                refreshWidgets();
             }).bounds(rightX, curY, 146, 18).build());
             curY += 20;
             shown++;
@@ -72,7 +72,7 @@ public class SuppressorScreen extends Screen {
         String spreadLabel = (blockSpread ? "§b[✓] " : "§7[ ] ") + "封锁敌对蔓延 (消耗 x" + data.spreadBlockCost() + ")";
         this.addRenderableWidget(Button.builder(Component.literal(spreadLabel), btn -> {
             blockSpread = !blockSpread;
-            rebuildWidgets();
+            refreshWidgets();
         }).bounds(rightX, panelY + 152, 146, 20).build());
 
         // 底部按钮：启动/应用配置 & 停止干扰 & 关闭
