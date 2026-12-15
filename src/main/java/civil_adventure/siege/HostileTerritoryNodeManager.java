@@ -1,9 +1,7 @@
 package civil_adventure.siege;
 
 import civil_adventure.cluster.MacroCluster;
-import civil_adventure.core.ChunkCoordPacker;
 import civil_adventure.faction.FactionDefinition;
-import civil_adventure.override.CivillisStructureTracker;
 import net.minecraft.server.level.ServerLevel;
 
 import java.util.*;
@@ -12,12 +10,11 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * 维度级敌对虚拟领地节点管理器：
  * 1. 跟踪敌对聚类的警戒张力状态机与攻城反扑；
- * 2. 仅将【数据包自然结构】委派给 HostileTownLifecycleManager 确立敌对城镇；
+ * 2. 已关闭自然结构自动建镇：敌对城镇仅由 KubeJS/API、指令或事件显式确立，此处仅同步已确立城镇的聚类覆盖范围；
  * 3. 已彻底移除“冒险区自然扩张自动确立城镇”与“聚类消失自动瓦解城镇”（敌对城镇现在与冒险区完全解耦，由锚点与 API 维护）。
  */
 public class HostileTerritoryNodeManager {
 
-    private static final float STRUCTURE_TOWN_MIN_SCORE = 120.0f;
     private final Map<Integer, HostileTerritoryNode> nodesByClusterId = new ConcurrentHashMap<>();
 
     public synchronized void syncClusters(Collection<MacroCluster> clusters) {
@@ -75,13 +72,13 @@ public class HostileTerritoryNodeManager {
         nodesByClusterId.clear();
         nodesByClusterId.putAll(nextMap);
 
-        // 2. 仅检查数据包驱动的【自然结构】确立，绝不对普通冒险区自动升级确立城镇
+        // 2. 仅同步已确立敌对城镇的聚类区块范围，不再由自然结构自动建镇
         if (level != null) {
-            checkNaturalStructureTownEstablishment(level, activeHostileClusters.values());
+            syncPinnedTownChunkCounts(level, activeHostileClusters.values());
         }
     }
 
-    private void checkNaturalStructureTownEstablishment(ServerLevel level, Collection<MacroCluster> hostileClusters) {
+    private void syncPinnedTownChunkCounts(ServerLevel level, Collection<MacroCluster> hostileClusters) {
         HostileTownStorage storage = HostileTownStorage.get(level);
 
         for (MacroCluster cluster : hostileClusters) {
@@ -100,29 +97,7 @@ public class HostileTerritoryNodeManager {
                     }
                 }
             }
-            if (!pinnedTowns.isEmpty()) continue;
-
-            // 仅当聚类内包含未肃清的该派系自然结构且分值达标时确立自然结构敌对城镇
-            if (cluster.getDominantTotalScore() < STRUCTURE_TOWN_MIN_SCORE) continue;
-            if (hasActiveNaturalStructure(level, cluster, dom)) {
-                HostileTownLifecycleManager.establishFromNaturalStructure(
-                        level, dom.id(), null, cluster.getEpicenter(), cluster.getDominantTotalScore()
-                );
-            }
         }
-    }
-
-    private boolean hasActiveNaturalStructure(ServerLevel level, MacroCluster cluster, FactionDefinition dom) {
-        for (long key : cluster.getChunkKeys()) {
-            int cx = ChunkCoordPacker.unpackCx(key);
-            int cz = ChunkCoordPacker.unpackCz(key);
-            for (CivillisStructureTracker.ActiveStructure as : CivillisStructureTracker.getActiveStructures(level, cx, cz)) {
-                if (as.isNatural() && as.faction().index() == dom.index() && as.remainingScore() > 0.0) {
-                    return true;
-                }
-            }
-        }
-        return false;
     }
 
     public void onThreatDeducted(ServerLevel level, MacroCluster cluster, float deductedScore) {
