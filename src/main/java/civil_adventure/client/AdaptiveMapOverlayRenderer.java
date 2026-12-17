@@ -5,6 +5,7 @@ import civil_adventure.client.profile.OverlayProfileRegistry;
 import civil_adventure.config.AdventureConfig;
 import civil_adventure.core.ChunkCoordPacker;
 import civil_adventure.network.AdventureClusterSyncPayload;
+import civil_adventure.terminal.TacticalPinIcons;
 import civil_adventure.terminal.WorldTerminalStorage;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -38,6 +39,8 @@ public final class AdaptiveMapOverlayRenderer {
         if (guiScale <= 0.0) guiScale = 1.0;
         double effectiveScale = scale / guiScale;
         if (effectiveScale <= 0.0) return;
+
+        WorldTerminalSession.updateViewport(cameraX, cameraZ, effectiveScale, screenWidth, screenHeight);
 
         float timeSec = (float) ((System.currentTimeMillis() % 10000000L) / 1000.0);
 
@@ -132,13 +135,126 @@ public final class AdaptiveMapOverlayRenderer {
             }
         }
 
-        // 3. 悬停详情浮窗（城镇图钉优先级高于普通冒险区）
-        if (hoveredTown != null) {
+        // 2.5 渲染活跃压制器覆盖范围圈（终端模式且开启压制器图层时显示）
+        WorldTerminalStorage.SuppressorTelemetry hoveredSuppressor = null;
+        if (WorldTerminalSession.isActive() && WorldTerminalSession.isShowSuppressors()) {
+            for (WorldTerminalStorage.SuppressorTelemetry sup : ClientClusterCache.getTerminalSuppressors(dim)) {
+                float sx = (float) ((sup.x() - cameraX) * effectiveScale + screenWidth / 2.0);
+                float sy = (float) ((sup.z() - cameraZ) * effectiveScale + screenHeight / 2.0);
+                float radPx = (float) (sup.radiusBlocks() * effectiveScale);
+                if (sx + radPx < -24 || sx - radPx > screenWidth + 24 || sy + radPx < -24 || sy - radPx > screenHeight + 24) continue;
+
+                drawDashedCircle(guiGraphics, sx, sy, radPx, 0x995CE1E6, 0x225CE1E6);
+                int cx = Math.round(sx), cy = Math.round(sy);
+                guiGraphics.fill(cx - 4, cy - 4, cx + 5, cy + 5, 0xEE0F1B24);
+                guiGraphics.fill(cx - 2, cy - 2, cx + 3, cy + 3, 0xFF5CE1E6);
+                if (Math.abs(mouseX - sx) <= 8.0f && Math.abs(mouseY - sy) <= 8.0f) {
+                    hoveredSuppressor = sup;
+                }
+            }
+        }
+
+        // 2.6 渲染像素风战术标注与评价表情气泡
+        WorldTerminalStorage.TacticalPinView hoveredPin = null;
+        if (WorldTerminalSession.isShowPins()) {
+            UUID selPinId = WorldTerminalSession.getSelectedPinId();
+            for (WorldTerminalStorage.TacticalPinView pin : ClientClusterCache.getTerminalPins(dim)) {
+                float sx = (float) ((pin.x() - cameraX) * effectiveScale + screenWidth / 2.0);
+                float sy = (float) ((pin.z() - cameraZ) * effectiveScale + screenHeight / 2.0);
+                if (sx < -24 || sx > screenWidth + 24 || sy < -24 || sy > screenHeight + 24) continue;
+
+                boolean selected = pin.pinId().equals(selPinId);
+                boolean hit = Math.abs(mouseX - sx) <= 11.0f && Math.abs(mouseY - sy) <= 11.0f;
+                TacticalPinIcons.IconDef icon = TacticalPinIcons.getOrDefault(pin.iconId());
+                int cx = Math.round(sx), cy = Math.round(sy);
+
+                int border = selected ? 0xFFFFFFFF : (hit ? (0xFF000000 | icon.accentRgb()) : (0xCC000000 | icon.accentRgb()));
+                guiGraphics.fill(cx - 10, cy - 10, cx + 10, cy + 10, selected ? 0xF01C2D3D : 0xDC10161F);
+                guiGraphics.fill(cx - 10, cy - 10, cx + 10, cy - 9, border);
+                guiGraphics.fill(cx - 10, cy + 9, cx + 10, cy + 10, border);
+                guiGraphics.fill(cx - 10, cy - 10, cx - 9, cy + 10, border);
+                guiGraphics.fill(cx + 9, cy - 10, cx + 10, cy + 10, border);
+                guiGraphics.blit(icon.texture(), cx - 8, cy - 8, 0, 0, 16, 16, 16, 16);
+
+                int totalReacts = pin.totalReactions();
+                if (totalReacts > 0) {
+                    String badge = "+" + totalReacts;
+                    int bw = mc.font.width(badge) + 4;
+                    guiGraphics.fill(cx + 5, cy - 12, cx + 5 + bw, cy - 2, 0xEE1A2633);
+                    guiGraphics.drawString(mc.font, badge, cx + 7, cy - 11, 0xFFE082, false);
+                }
+
+                if ((effectiveScale >= 0.45 || hit || selected) && !pin.text().isEmpty()) {
+                    String shortText = mc.font.plainSubstrByWidth(pin.text(), 88);
+                    drawCompactFactionPill(guiGraphics, mc.font, cx, cy + 12, shortText, icon.accentRgb(), hit || selected);
+                }
+
+                if (hit) hoveredPin = pin;
+            }
+        }
+
+        // 3. 悬停详情浮窗（战术标注 > 压制器 > 城镇图钉 > 普通冒险区）
+        if (hoveredPin != null) {
+            drawPinTooltipCard(guiGraphics, mc.font, mouseX, mouseY, screenWidth, screenHeight, hoveredPin);
+        } else if (hoveredSuppressor != null) {
+            drawSuppressorTooltipCard(guiGraphics, mc.font, mouseX, mouseY, screenWidth, screenHeight, hoveredSuppressor);
+        } else if (hoveredTown != null) {
             drawTownTooltipCard(guiGraphics, mc.font, mouseX, mouseY, screenWidth, screenHeight, hoveredTown);
         } else if (hoveredCluster != null) {
             drawClusterTooltipCard(guiGraphics, mc.font, mouseX, mouseY, screenWidth, screenHeight,
                     hoveredCluster, hoveredClusterName, hoveredClusterColor);
         }
+    }
+
+    private static void drawDashedCircle(GuiGraphics g, float cx, float cy, float radius, int ringColor, int fillColor) {
+        if (radius < 4.0f) return;
+        int steps = Math.max(24, Math.min(96, (int) (radius * 0.9f)));
+        for (int i = 0; i < steps; i++) {
+            if ((i % 2) == 1) continue;
+            double a = (2.0 * Math.PI * i) / steps;
+            int px = Math.round(cx + (float) Math.cos(a) * radius);
+            int py = Math.round(cy + (float) Math.sin(a) * radius);
+            g.fill(px - 1, py - 1, px + 1, py + 1, ringColor);
+        }
+        if (radius >= 12.0f && radius <= 240.0f) {
+            int ir = Math.round(radius * 0.68f);
+            g.fill(Math.round(cx) - ir, Math.round(cy) - ir, Math.round(cx) + ir, Math.round(cy) + ir, fillColor);
+        }
+    }
+
+    private static void drawPinTooltipCard(GuiGraphics g, Font font, int mouseX, int mouseY,
+                                           int sw, int sh, WorldTerminalStorage.TacticalPinView pin) {
+        TacticalPinIcons.IconDef icon = TacticalPinIcons.getOrDefault(pin.iconId());
+        String l1 = icon.label() + " §7(" + pin.x() + ", " + pin.z() + ")";
+        String l2 = pin.text().isEmpty() ? "§8（无附加备注）" : ("§f" + pin.text());
+        String l3 = "§7" + pin.authorName() + " · 第 " + pin.createdDay() + " 天"
+                + (pin.totalReactions() > 0 ? (" · §e" + pin.totalReactions() + " 条表情回应") : "")
+                + (WorldTerminalSession.isActive() ? " §8[左键互动]" : "");
+        int w = Math.max(font.width(l1) + 22, Math.max(font.width(l2), font.width(l3))) + 16;
+        int h = 44;
+        int x = Math.min(sw - w - 8, mouseX + 12);
+        int y = Math.min(sh - h - 8, mouseY + 12);
+        g.fill(x, y, x + w, y + h, 0xEE10161F);
+        g.fill(x, y, x + w, y + 2, 0xFF000000 | icon.accentRgb());
+        g.blit(icon.texture(), x + 6, y + 4, 0, 0, 16, 16, 16, 16);
+        g.drawString(font, l1, x + 24, y + 7, 0xFF000000 | icon.accentRgb(), true);
+        g.drawString(font, l2, x + 8, y + 21, 0xFFFFFF, false);
+        g.drawString(font, l3, x + 8, y + 32, 0xA8B5C4, false);
+    }
+
+    private static void drawSuppressorTooltipCard(GuiGraphics g, Font font, int mouseX, int mouseY,
+                                                  int sw, int sh, WorldTerminalStorage.SuppressorTelemetry sup) {
+        String l1 = "§b战术压制器 §7(" + sup.x() + ", " + sup.y() + ", " + sup.z() + ")";
+        String l2 = "§7覆盖半径 " + sup.radiusBlocks() + "m · 镇压条目 " + sup.jammedBuffCount()
+                + (sup.blockSpread() ? " · §a蔓延封锁开启" : " · §8未封锁蔓延");
+        int w = Math.max(font.width(l1), font.width(l2)) + 16;
+        int h = 30;
+        int x = Math.min(sw - w - 8, mouseX + 12);
+        int y = Math.min(sh - h - 8, mouseY + 12);
+        g.fill(x, y, x + w, y + h, 0xEE0F1822);
+        g.fill(x, y, x + w, y + 2, 0xFF5CE1E6);
+        g.drawString(font, l1, x + 8, y + 6, 0x5CE1E6, true);
+        g.drawString(font, l2, x + 8, y + 18, 0xC8D4E0, false);
     }
 
     private record HoveredTownTooltip(

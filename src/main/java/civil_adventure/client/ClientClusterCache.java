@@ -78,10 +78,12 @@ public final class ClientClusterCache {
     private static final Map<ResourceLocation, ConcurrentHashMap<Long, AdventureClusterSyncPayload.FactionInfo>> KNOWN_FACTION_MEMORY = new ConcurrentHashMap<>();
     private static final Map<ResourceLocation, List<AdventureClusterSyncPayload.TownPinInfo>> DIMENSION_TOWN_PINS = new ConcurrentHashMap<>();
 
-    // 世界终端共享情报缓存（按维度与版本号隔离）
+    // 世界终端共享情报缓存（按维度与版本号隔离，支持真增量与墓碑清理）
     private static final Map<ResourceLocation, Long> TERMINAL_REVISION = new ConcurrentHashMap<>();
     private static final Map<ResourceLocation, ConcurrentHashMap<Long, WorldTerminalStorage.RecordedChunkIntel>> TERMINAL_CHUNKS = new ConcurrentHashMap<>();
-    private static final Map<ResourceLocation, List<WorldTerminalStorage.RecordedTownIntel>> TERMINAL_TOWNS = new ConcurrentHashMap<>();
+    private static final Map<ResourceLocation, ConcurrentHashMap<UUID, WorldTerminalStorage.RecordedTownIntel>> TERMINAL_TOWNS = new ConcurrentHashMap<>();
+    private static final Map<ResourceLocation, ConcurrentHashMap<UUID, WorldTerminalStorage.TacticalPinView>> TERMINAL_PINS = new ConcurrentHashMap<>();
+    private static final Map<ResourceLocation, List<WorldTerminalStorage.SuppressorTelemetry>> TERMINAL_SUPPRESSORS = new ConcurrentHashMap<>();
 
     private static final Map<ResourceLocation, Set<Long>> SCOUTED_CHUNKS_BY_DIM = new ConcurrentHashMap<>();
     private static final Map<ResourceLocation, Integer> DIMENSION_SYNC_REVISION = new ConcurrentHashMap<>();
@@ -123,6 +125,7 @@ public final class ClientClusterCache {
     public static void onClientLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {
         clear();
         civil_adventure.client.gui.DominanceHudOverlay.clear();
+        WorldTerminalSession.closeSession();
     }
 
     @SubscribeEvent
@@ -165,13 +168,39 @@ public final class ClientClusterCache {
         if (payload == null) return;
         ResourceLocation dim = payload.dimension();
         TERMINAL_REVISION.put(dim, payload.revision());
+        TERMINAL_SUPPRESSORS.put(dim, payload.suppressors() != null ? List.copyOf(payload.suppressors()) : List.of());
+
         if (payload.hasData()) {
-            ConcurrentHashMap<Long, WorldTerminalStorage.RecordedChunkIntel> map = new ConcurrentHashMap<>();
-            for (WorldTerminalStorage.RecordedChunkIntel c : payload.chunks()) {
-                map.put(c.chunkKey(), c);
+            ConcurrentHashMap<Long, WorldTerminalStorage.RecordedChunkIntel> chunkMap =
+                    payload.fullSync() ? new ConcurrentHashMap<>() : TERMINAL_CHUNKS.computeIfAbsent(dim, k -> new ConcurrentHashMap<>());
+            if (!payload.fullSync() && payload.removedChunks() != null) {
+                for (Long rk : payload.removedChunks()) chunkMap.remove(rk);
             }
-            TERMINAL_CHUNKS.put(dim, map);
-            TERMINAL_TOWNS.put(dim, List.copyOf(payload.towns()));
+            for (WorldTerminalStorage.RecordedChunkIntel c : payload.chunks()) {
+                chunkMap.put(c.chunkKey(), c);
+            }
+            TERMINAL_CHUNKS.put(dim, chunkMap);
+
+            ConcurrentHashMap<UUID, WorldTerminalStorage.RecordedTownIntel> townMap =
+                    payload.fullSync() ? new ConcurrentHashMap<>() : TERMINAL_TOWNS.computeIfAbsent(dim, k -> new ConcurrentHashMap<>());
+            if (!payload.fullSync() && payload.removedTowns() != null) {
+                for (UUID rt : payload.removedTowns()) townMap.remove(rt);
+            }
+            for (WorldTerminalStorage.RecordedTownIntel t : payload.towns()) {
+                townMap.put(t.townId(), t);
+            }
+            TERMINAL_TOWNS.put(dim, townMap);
+
+            ConcurrentHashMap<UUID, WorldTerminalStorage.TacticalPinView> pinMap =
+                    payload.fullSync() ? new ConcurrentHashMap<>() : TERMINAL_PINS.computeIfAbsent(dim, k -> new ConcurrentHashMap<>());
+            if (!payload.fullSync() && payload.removedPins() != null) {
+                for (UUID rp : payload.removedPins()) pinMap.remove(rp);
+            }
+            for (WorldTerminalStorage.TacticalPinView p : payload.pins()) {
+                pinMap.put(p.pinId(), p);
+            }
+            TERMINAL_PINS.put(dim, pinMap);
+
             DIMENSION_SYNC_REVISION.merge(dim, 1, Integer::sum);
             DIRTY_DIMENSIONS.add(dim);
         }
@@ -188,7 +217,42 @@ public final class ClientClusterCache {
 
     public static List<WorldTerminalStorage.RecordedTownIntel> getTerminalTowns(ResourceLocation dim) {
         if (dim == null) return List.of();
-        return TERMINAL_TOWNS.getOrDefault(dim, List.of());
+        var map = TERMINAL_TOWNS.get(dim);
+        return map != null ? List.copyOf(map.values()) : List.of();
+    }
+
+    public static List<WorldTerminalStorage.TacticalPinView> getTerminalPins(ResourceLocation dim) {
+        if (dim == null) return List.of();
+        var map = TERMINAL_PINS.get(dim);
+        return map != null ? List.copyOf(map.values()) : List.of();
+    }
+
+    public static WorldTerminalStorage.TacticalPinView getTerminalPin(ResourceLocation dim, UUID pinId) {
+        if (dim == null || pinId == null) return null;
+        var map = TERMINAL_PINS.get(dim);
+        return map != null ? map.get(pinId) : null;
+    }
+
+    public static List<WorldTerminalStorage.SuppressorTelemetry> getTerminalSuppressors(ResourceLocation dim) {
+        if (dim == null) return List.of();
+        return TERMINAL_SUPPRESSORS.getOrDefault(dim, List.of());
+    }
+
+    /**
+     * 导出玩家本地探索过的区块坐标列表，仅提交坐标供服务端权威核验（绝不信任客户端派系/状态）。
+     */
+    public static List<Long> exportScoutedChunkKeys(ResourceLocation dim) {
+        if (dim == null) return List.of();
+        LinkedHashSet<Long> keys = new LinkedHashSet<>();
+        Set<Long> scouted = SCOUTED_CHUNKS_BY_DIM.get(dim);
+        if (scouted != null) {
+            keys.addAll(scouted);
+        }
+        var memory = KNOWN_FACTION_MEMORY.get(dim);
+        if (memory != null) {
+            keys.addAll(memory.keySet());
+        }
+        return new ArrayList<>(keys);
     }
 
     public static List<AdventureClusterSyncPayload.TownPinInfo> getTownPins(ResourceLocation dim) {
@@ -638,6 +702,8 @@ public final class ClientClusterCache {
         TERMINAL_REVISION.clear();
         TERMINAL_CHUNKS.clear();
         TERMINAL_TOWNS.clear();
+        TERMINAL_PINS.clear();
+        TERMINAL_SUPPRESSORS.clear();
         SCOUTED_CHUNKS_BY_DIM.clear();
         REGION_SCOUT_REVISION.clear();
         DIMENSION_SYNC_REVISION.clear();

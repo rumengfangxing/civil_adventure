@@ -80,7 +80,7 @@ public class ClientPayloadHandler {
         ctx.enqueueWork(() -> {
             ClientClusterCache.applyTerminalSync(payload);
             if (payload.openScreen()) {
-                Minecraft.getInstance().setScreen(new WorldTerminalScreen(payload.dimension()));
+                WorldTerminalSession.openTerminalMap(payload.dimension(), payload.terminalPos());
             } else if (Minecraft.getInstance().screen instanceof WorldTerminalScreen screen) {
                 screen.refreshAfterSync();
             }

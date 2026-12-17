@@ -18,11 +18,10 @@ import net.minecraft.world.phys.BlockHitResult;
 import net.minecraftforge.network.PacketDistributor;
 
 import javax.annotation.Nullable;
-import java.util.ArrayList;
 
 /**
  * 世界终端方块：
- * 多玩家可连入同一个维度持久化情报库，按需录入本地侦察情报、拉取共享全局战报，并与 Xaero 世界地图深度联动。
+ * 右键打开终端即同步最新持久化情报与压制器实时遥测，并在客户端直接进入 Xaero 战术大地图模式。
  */
 public class WorldTerminalBlock extends Block implements EntityBlock {
 
@@ -37,14 +36,7 @@ public class WorldTerminalBlock extends Block implements EntityBlock {
 
         if (level instanceof ServerLevel serverLevel && player instanceof ServerPlayer serverPlayer) {
             WorldTerminalStorage storage = WorldTerminalStorage.get(serverLevel);
-            WorldTerminalSyncPayload pkt = new WorldTerminalSyncPayload(
-                    serverLevel.dimension().location(),
-                    storage.getRevision(),
-                    true,
-                    true,
-                    new ArrayList<>(storage.getChunks()),
-                    new ArrayList<>(storage.getTowns())
-            );
+            WorldTerminalSyncPayload pkt = storage.buildSyncPayload(serverLevel, serverPlayer, pos, 0L, true);
             CivilAdventureMod.CHANNEL.send(PacketDistributor.PLAYER.with(() -> serverPlayer), pkt);
         }
         return InteractionResult.SUCCESS;
