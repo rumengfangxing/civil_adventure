@@ -416,6 +416,9 @@ public class CivilAdventureMod {
     private void onLevelUnload(net.minecraftforge.event.level.LevelEvent.Unload event) {
         if (event.getLevel() instanceof ServerLevel serverLevel) {
             civil_adventure.block.SuppressorRegistry.clearDimension(serverLevel);
+            if (scoreService != null) {
+                scoreService.onLevelUnload(serverLevel);
+            }
         }
     }
 
@@ -429,9 +432,8 @@ public class CivilAdventureMod {
     private void onChunkLoad(ChunkEvent.Load event) {
         if (scoreService == null) return;
         if (!(event.getLevel() instanceof ServerLevel level)) return;
-        var chunk = event.getChunk();
-        var pos = chunk.getPos();
-        scoreService.onChunkLoaded(level, chunk, pos.x, pos.z);
+        var pos = event.getChunk().getPos();
+        scoreService.enqueueChunkLoad(level, pos.x, pos.z);
     }
 
     private void onPlayerLogin(PlayerEvent.PlayerLoggedInEvent event) {

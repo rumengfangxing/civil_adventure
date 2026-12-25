@@ -17,6 +17,7 @@ import net.minecraftforge.network.PacketDistributor;
 
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
@@ -49,6 +50,13 @@ public class AdventureScoreService {
     public civil_adventure.siege.HostileTerritoryNodeManager getNodeManager(ResourceLocation dim) {
         return nodeManagers.computeIfAbsent(dim, k -> new civil_adventure.siege.HostileTerritoryNodeManager());
     }
+
+    // 延迟区块加载队列（避免在 ChunkEvent.Load 回调里同步扫描区块/查询结构触发重入崩溃）
+    private static final int MAX_PENDING_CHUNKS_PER_TICK = 32;
+    private final ConcurrentHashMap<ResourceLocation, ConcurrentLinkedQueue<Long>> pendingChunkLoads =
+            new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<ResourceLocation, Set<Long>> pendingChunkLoadSet =
+            new ConcurrentHashMap<>();
 
     // 待重算区块坐标集合 Set<Long>
     private final ConcurrentHashMap<ResourceLocation, Set<Long>> dirtyChunks =
@@ -192,6 +200,8 @@ public class AdventureScoreService {
         chunkSuppression.clear();
         clusterManagers.clear();
         nodeManagers.clear();
+        pendingChunkLoads.clear();
+        pendingChunkLoadSet.clear();
         dirtyChunks.clear();
         cooldownEnds.clear();
         activeSuppressorBubbles.clear();
@@ -233,8 +243,48 @@ public class AdventureScoreService {
         markDirty(new ResourceLocation(dimStr), cx, cz);
     }
 
+    /**
+     * 在 ChunkEvent.Load 中仅记录 ChunkPos 入队，绝不同步访问区块或 StructureManager。
+     * 实际扫描与结构判定统一延迟至 ServerTick (tickCooldown) 阶段，仅对仍处于已加载状态的区块执行。
+     */
+    public void enqueueChunkLoad(ServerLevel level, int cx, int cz) {
+        ResourceLocation dim = level.dimension().location();
+        long key = ChunkCoordPacker.pack(cx, cz);
+        Set<Long> dedup = pendingChunkLoadSet.computeIfAbsent(dim, k -> ConcurrentHashMap.newKeySet());
+        if (dedup.add(key)) {
+            pendingChunkLoads.computeIfAbsent(dim, k -> new ConcurrentLinkedQueue<>()).add(key);
+        }
+    }
+
+    private void drainPendingChunkLoads(ServerLevel level) {
+        ResourceLocation dim = level.dimension().location();
+        ConcurrentLinkedQueue<Long> queue = pendingChunkLoads.get(dim);
+        if (queue == null || queue.isEmpty()) return;
+        Set<Long> dedup = pendingChunkLoadSet.get(dim);
+
+        int processed = 0;
+        while (processed < MAX_PENDING_CHUNKS_PER_TICK) {
+            Long packed = queue.poll();
+            if (packed == null) break;
+            if (dedup != null && !dedup.remove(packed)) {
+                // 已在等待期间被 onChunkUnload 取消
+                continue;
+            }
+            int cx = ChunkCoordPacker.unpackCx(packed);
+            int cz = ChunkCoordPacker.unpackCz(packed);
+            var chunk = level.getChunkSource().getChunkNow(cx, cz);
+            if (chunk == null) continue;
+
+            onChunkLoaded(level, chunk, cx, cz);
+            processed++;
+        }
+    }
+
     public void tickCooldown(ServerLevel level, long currentTick) {
         ResourceLocation dim = level.dimension().location();
+
+        // 阶段零：在安全的主线程 ServerTick 阶段分批消化延迟入队的区块加载事件
+        drainPendingChunkLoads(level);
 
         // 阶段二：在服务端主线程消化 CityWorld 异步规划完成的区块探测与活城核心登记
         civil_adventure.compat.CityWorldDistrictBridge.tickPendingProbes(level, this);
@@ -856,10 +906,18 @@ public class AdventureScoreService {
     public void onChunkUnload(ServerLevel level, int cx, int cz) {
         ResourceLocation dim = level.dimension().location();
         long key = ChunkCoordPacker.pack(cx, cz);
+        Set<Long> pendingSet = pendingChunkLoadSet.get(dim);
+        if (pendingSet != null) pendingSet.remove(key);
         var rawMap = chunkScores.get(dim);
         if (rawMap != null) rawMap.remove(key);
         // 保留 chunkSuppression，避免正在运行的压制核心在区块卸载重载后账目失步
         // [修复 CW-01] 同步通知 CityWorld 街区桥清理已卸载区块，防止长期跑图内存泄漏
         civil_adventure.compat.CityWorldDistrictBridge.onChunkUnloaded(level, cx, cz);
+    }
+
+    public void onLevelUnload(ServerLevel level) {
+        ResourceLocation dim = level.dimension().location();
+        pendingChunkLoads.remove(dim);
+        pendingChunkLoadSet.remove(dim);
     }
 }

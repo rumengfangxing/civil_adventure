@@ -11,7 +11,10 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
+import it.unimi.dsi.fastutil.longs.LongIterator;
+import it.unimi.dsi.fastutil.longs.LongSet;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.levelgen.structure.Structure;
 import net.minecraft.world.level.levelgen.structure.StructureStart;
@@ -73,11 +76,55 @@ public final class CivillisStructureTracker {
     }
 
     /**
+     * 严格非阻塞获取指定区块覆盖的所有有效 StructureStart。
+     * 绝不调用 StructureManager.startsForStructure()，避免其内部通过
+     * ServerChunkCache.getChunkBlocking() 同步加载未加载的相邻结构起始区块，
+     * 从而杜绝在区块加载回调或实体寻路迭代期间重入 PersistentEntitySectionManager 崩溃。
+     */
+    private static List<StructureStart> getLoadedStructureStartsNonBlocking(ServerLevel level, int cx, int cz) {
+        LevelChunk chunk = level.getChunkSource().getChunkNow(cx, cz);
+        if (chunk == null) {
+            return Collections.emptyList();
+        }
+
+        Map<Structure, LongSet> references = chunk.getAllReferences();
+        if (references == null || references.isEmpty()) {
+            return Collections.emptyList();
+        }
+
+        List<StructureStart> starts = null;
+        for (Map.Entry<Structure, LongSet> entry : references.entrySet()) {
+            Structure structure = entry.getKey();
+            LongSet refChunks = entry.getValue();
+            if (structure == null || refChunks == null || refChunks.isEmpty()) continue;
+
+            LongIterator it = refChunks.iterator();
+            while (it.hasNext()) {
+                long refPacked = it.nextLong();
+                int refCx = ChunkPos.getX(refPacked);
+                int refCz = ChunkPos.getZ(refPacked);
+
+                LevelChunk refChunk = (refCx == cx && refCz == cz)
+                        ? chunk
+                        : level.getChunkSource().getChunkNow(refCx, refCz);
+                if (refChunk == null) continue;
+
+                StructureStart start = refChunk.getStartForStructure(structure);
+                if (start != null && start.isValid()) {
+                    if (starts == null) starts = new ArrayList<>();
+                    starts.add(start);
+                }
+            }
+        }
+        return starts != null ? starts : Collections.emptyList();
+    }
+
+    /**
      * 查询指定区块位置存在的所有尚未肃清的派系冒险结构。
      */
     public static List<ActiveStructure> getActiveStructures(ServerLevel level, int cx, int cz) {
         List<ActiveStructure> result = new ArrayList<>();
-        List<StructureStart> starts = level.structureManager().startsForStructure(new ChunkPos(cx, cz), s -> true);
+        List<StructureStart> starts = getLoadedStructureStartsNonBlocking(level, cx, cz);
         if (starts != null && !starts.isEmpty()) {
             for (StructureStart start : starts) {
                 if (start == null || !start.isValid()) continue;
@@ -243,7 +290,7 @@ public final class CivillisStructureTracker {
     public static boolean isStructureCleansed(ServerLevel level, BlockPos pos) {
         int cx = pos.getX() >> 4;
         int cz = pos.getZ() >> 4;
-        List<StructureStart> starts = level.structureManager().startsForStructure(new ChunkPos(cx, cz), s -> true);
+        List<StructureStart> starts = getLoadedStructureStartsNonBlocking(level, cx, cz);
         if (starts == null || starts.isEmpty()) return false;
 
         CleansedStructureStorage storage = CleansedStructureStorage.get(level);
