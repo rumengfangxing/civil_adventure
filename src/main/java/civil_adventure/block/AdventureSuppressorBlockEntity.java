@@ -69,7 +69,16 @@ public class AdventureSuppressorBlockEntity extends BlockEntity implements GeoBl
     }
 
     public int getRadiusBlocks() {
-        return Math.max(16, AdventureConfig.SUPPRESS_RADIUS.get() * 16);
+        int base = AdventureConfig.SUPPRESS_RADIUS.get() * 16;
+        double scale = (level != null)
+                ? AdventureConfig.getDimensionSuppressorRadiusScale(level.dimension().location())
+                : 1.0;
+        return Math.max(16, (int) Math.round(base * scale));
+    }
+
+    private static int scaleCost(int baseCount, double scale) {
+        if (baseCount <= 0) return 0;
+        return Math.max(1, (int) Math.ceil(baseCount * scale));
     }
 
     public int getMode() { return mode; }
@@ -230,9 +239,10 @@ public class AdventureSuppressorBlockEntity extends BlockEntity implements GeoBl
     public void openScreenFor(ServerPlayer player) {
         if (!(level instanceof ServerLevel serverLevel)) return;
         int radius = getRadiusBlocks();
+        double costScale = AdventureConfig.getDimensionSuppressorCostScale(serverLevel.dimension().location());
         String defaultCostItem = AdventureConfig.SUPPRESSOR_COST_ITEM.get();
         int defaultBuffCost = AdventureConfig.SUPPRESSOR_BUFF_COST.get();
-        int spreadCost = AdventureConfig.SUPPRESSOR_SPREAD_COST.get();
+        int spreadCost = scaleCost(AdventureConfig.SUPPRESSOR_SPREAD_COST.get(), costScale);
 
         List<HostileTownRecord> nearby = HostileTownStorage.get(serverLevel).getTownsNear(worldPosition, radius);
         List<SuppressorOpenScreenPayload.DetectedTownInfo> townInfos = new ArrayList<>();
@@ -249,7 +259,8 @@ public class AdventureSuppressorBlockEntity extends BlockEntity implements GeoBl
             if (dir != null) {
                 for (TownBuffEntry entry : dir.getBuffsForTier(town.tier())) {
                     String cItem = (entry.costItem() != null && !entry.costItem().isEmpty()) ? entry.costItem() : defaultCostItem;
-                    int cCount = entry.costCount() > 0 ? entry.costCount() : defaultBuffCost;
+                    int rawCount = entry.costCount() > 0 ? entry.costCount() : defaultBuffCost;
+                    int cCount = scaleCost(rawCount, costScale);
                     buffInfos.add(new SuppressorOpenScreenPayload.DetectedBuffInfo(
                             entry.id(), entry.displayName(), entry.minTier(), cItem, cCount
                     ));
@@ -298,9 +309,10 @@ public class AdventureSuppressorBlockEntity extends BlockEntity implements GeoBl
 
     private Map<Item, Integer> computeCostItems(ServerLevel serverLevel, Set<String> chosenBuffIds, boolean spread) {
         Map<Item, Integer> costs = new LinkedHashMap<>();
+        double costScale = AdventureConfig.getDimensionSuppressorCostScale(serverLevel.dimension().location());
         Item defaultItem = resolveItem(AdventureConfig.SUPPRESSOR_COST_ITEM.get());
         int defaultBuffCost = AdventureConfig.SUPPRESSOR_BUFF_COST.get();
-        int spreadCost = AdventureConfig.SUPPRESSOR_SPREAD_COST.get();
+        int spreadCost = scaleCost(AdventureConfig.SUPPRESSOR_SPREAD_COST.get(), costScale);
 
         // 从周边城镇收集 buff 自定义消耗映射
         Map<String, TownBuffEntry> buffLookup = new HashMap<>();
@@ -318,7 +330,8 @@ public class AdventureSuppressorBlockEntity extends BlockEntity implements GeoBl
             TownBuffEntry entry = buffLookup.get(id);
             Item item = (entry != null && entry.costItem() != null && !entry.costItem().isEmpty())
                     ? resolveItem(entry.costItem()) : defaultItem;
-            int cnt = (entry != null && entry.costCount() > 0) ? entry.costCount() : defaultBuffCost;
+            int rawCnt = (entry != null && entry.costCount() > 0) ? entry.costCount() : defaultBuffCost;
+            int cnt = scaleCost(rawCnt, costScale);
             if (item != null && cnt > 0) {
                 costs.merge(item, cnt, Integer::sum);
             }

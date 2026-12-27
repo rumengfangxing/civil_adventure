@@ -375,6 +375,7 @@ public class CivilAdventureMod {
         long currentTick = event.getServer().getTickCount();
 
         for (ServerLevel level : event.getServer().getAllLevels()) {
+            if (AdventureConfig.isDimensionExcluded(level.dimension().location())) continue;
             scoreService.tickCooldown(level, currentTick);
 
             if (entityTagManager != null) {
@@ -411,13 +412,15 @@ public class CivilAdventureMod {
     private void onLivingDeath(LivingDeathEvent event) {
         UUID uuid = event.getEntity().getUUID();
         if (entityTagManager != null) entityTagManager.onEntityRemoved(uuid);
-        if (event.getEntity().level() instanceof ServerLevel serverLevel) {
+        if (event.getEntity().level() instanceof ServerLevel serverLevel
+                && !AdventureConfig.isDimensionExcluded(serverLevel.dimension().location())) {
             HostileTownLifecycleManager.onLivingDeath(serverLevel, event.getEntity());
         }
     }
 
     private void onBlockBreak(BlockEvent.BreakEvent event) {
-        if (event.getLevel() instanceof ServerLevel serverLevel) {
+        if (event.getLevel() instanceof ServerLevel serverLevel
+                && !AdventureConfig.isDimensionExcluded(serverLevel.dimension().location())) {
             HostileTownLifecycleManager.onBlockBroken(serverLevel, event.getPos());
         }
     }
@@ -441,6 +444,7 @@ public class CivilAdventureMod {
     private void onChunkLoad(ChunkEvent.Load event) {
         if (scoreService == null) return;
         if (!(event.getLevel() instanceof ServerLevel level)) return;
+        if (AdventureConfig.isDimensionExcluded(level.dimension().location())) return;
         var pos = event.getChunk().getPos();
         scoreService.enqueueChunkLoad(level, pos.x, pos.z);
     }
@@ -449,6 +453,10 @@ public class CivilAdventureMod {
         if (scoreService == null) return;
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
         ServerLevel level = player.serverLevel();
+        if (AdventureConfig.isDimensionExcluded(level.dimension().location())) {
+            scoreService.syncToPlayer(player);
+            return;
+        }
         BlockPos pos = player.blockPosition();
         int centerCx = pos.getX() >> 4;
         int centerCz = pos.getZ() >> 4;
@@ -475,7 +483,12 @@ public class CivilAdventureMod {
         if (scoreService == null) return;
         if (event.getEntity() instanceof ServerPlayer player) {
             prevPlayerFaction.remove(player.getUUID());
-            scoreService.rebuildClustersImmediately(player.serverLevel());
+            ServerLevel level = player.serverLevel();
+            if (AdventureConfig.isDimensionExcluded(level.dimension().location())) {
+                scoreService.syncToPlayer(player);
+                return;
+            }
+            scoreService.rebuildClustersImmediately(level);
             if (entityTagManager != null) {
                 entityTagManager.reconcileOnLogin(player, player.serverLevel());
             }

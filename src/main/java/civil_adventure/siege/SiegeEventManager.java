@@ -2,6 +2,7 @@ package civil_adventure.siege;
 
 import civil_adventure.CivilAdventureMod;
 import civil_adventure.cluster.MacroCluster;
+import civil_adventure.config.AdventureConfig;
 import civil_adventure.siege.action.ActionContext;
 import civil_adventure.siege.action.ActionRegistry;
 import civil_adventure.siege.action.SiegeAction;
@@ -70,7 +71,9 @@ public class SiegeEventManager extends SimpleJsonResourceReloadListener {
      */
     public static boolean triggerEvents(ServerLevel level, MacroCluster cluster, HostileTerritoryNode node,
                                         String triggerType, float triggerValue) {
-        if (EVENTS.isEmpty() || cluster == null || !cluster.hasDominance()) return false;
+        if (EVENTS.isEmpty() || level == null || cluster == null || !cluster.hasDominance()) return false;
+        ResourceLocation dim = level.dimension().location();
+        if (AdventureConfig.isDimensionExcluded(dim)) return false;
 
         ResourceLocation currentFaction = cluster.getDominantFaction().id();
         BlockPos epicenter = (node != null) ? node.getEpicenter() : cluster.getEpicenter();
@@ -78,8 +81,11 @@ public class SiegeEventManager extends SimpleJsonResourceReloadListener {
         boolean anyExecuted = false;
 
         for (SiegeEventDefinition def : EVENTS.values()) {
-            // 1. 派系过滤
+            // 1. 派系与维度过滤
             if (def.getFactionId() != null && !def.getFactionId().equals(currentFaction)) {
+                continue;
+            }
+            if (!def.matchesDimension(dim)) {
                 continue;
             }
 

@@ -2,6 +2,7 @@ package civil_adventure.siege;
 
 import civil_adventure.CivilAdventureMod;
 import civil_adventure.cluster.MacroCluster;
+import civil_adventure.config.AdventureConfig;
 import civil_adventure.core.ChunkCoordPacker;
 import civil_adventure.faction.FactionDefinition;
 import civil_adventure.faction.FactionRegistry;
@@ -46,6 +47,8 @@ public final class TownEventManager {
     public static boolean trigger(ServerLevel level, HostileTownRecord town, String triggerType,
                                   String sourceType, BlockPos explicitSourcePos, float triggerValue) {
         if (level == null || town == null || triggerType == null || triggerType.isEmpty()) return false;
+        ResourceLocation dim = level.dimension().location();
+        if (AdventureConfig.isDimensionExcluded(dim)) return false;
 
         AdventureScoreService svc = CivilAdventureMod.getScoreService();
         MacroCluster cluster = (svc != null) ? svc.getClusterAt(level, town.epicenter()) : null;
@@ -98,6 +101,9 @@ public final class TownEventManager {
 
         for (SiegeEventDefinition def : allEvents) {
             if (def.getFactionId() != null && !def.getFactionId().equals(town.factionId())) {
+                continue;
+            }
+            if (!def.matchesDimension(dim)) {
                 continue;
             }
             // 若该事件在 JSON 里限定了 direction，则校验城镇方向

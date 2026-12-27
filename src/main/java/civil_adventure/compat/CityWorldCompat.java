@@ -49,6 +49,10 @@ public final class CityWorldCompat {
     private static Field worldEnvironmentField;
     private static Field streetLevelField;
     private static Method isApocalypseStyleMethod;
+    private static Method isApocalypseAtMethod;
+    private static Method kindAtMethod;
+    private static Method enterZoneMethod;
+    private static Method exitZoneMethod;
     private static Method peekPlatMapMethod;
     private static Method planPlatMapAsyncMethod;
 
@@ -85,6 +89,21 @@ public final class CityWorldCompat {
                 worldEnvironmentField = genClass.getField("worldEnvironment");
                 streetLevelField = genClass.getField("streetLevel");
                 isApocalypseStyleMethod = genClass.getMethod("isApocalypseStyle");
+                try {
+                    isApocalypseAtMethod = genClass.getMethod("isApocalypseAt", int.class, int.class);
+                } catch (Throwable ignored) {
+                    isApocalypseAtMethod = null;
+                }
+                try {
+                    kindAtMethod = genClass.getMethod("kindAt", int.class, int.class);
+                    Class<?> dealtClass = kindAtMethod.getReturnType();
+                    enterZoneMethod = genClass.getMethod("enterZone", dealtClass);
+                    exitZoneMethod = genClass.getMethod("exitZone", dealtClass);
+                } catch (Throwable ignored) {
+                    kindAtMethod = null;
+                    enterZoneMethod = null;
+                    exitZoneMethod = null;
+                }
                 peekPlatMapMethod = genClass.getMethod("peekPlatMap", int.class, int.class);
                 planPlatMapAsyncMethod = genClass.getMethod("planPlatMapAsync", int.class, int.class);
 
@@ -186,7 +205,7 @@ public final class CityWorldCompat {
             Object wsObj = worldStyleField.get(cwGen);
             String worldStyle = wsObj instanceof Enum<?> wsEnum ? wsEnum.name() : "";
 
-            boolean isApocalypse = Boolean.TRUE.equals(isApocalypseStyleMethod.invoke(cwGen));
+            boolean isApocalypse = resolveIsApocalypseAt(cwGen, cx, cz);
             int streetLevel = streetLevelField.getInt(cwGen);
 
             ResourceLocation virtualId = classifyLot(worldEnv, worldStyle, isApocalypse, lotStyle, lotClassLower, contextFamily, isPlaza);
@@ -204,6 +223,27 @@ public final class CityWorldCompat {
         } catch (Throwable t) {
             return ChunkLotSample.EMPTY;
         }
+    }
+
+    /**
+     * CityWorld 8.0.0 混合分区 (Zones) 兼容：
+     * 优先使用无线程状态副作用的 isApocalypseAt(cx, cz)；若不存在则回退到 enterZone(kindAt(cx, cz)) / exitZone；
+     * CityWorld 7.x 无分区 API 时平稳回退到全局 isApocalypseStyle()。
+     */
+    private static boolean resolveIsApocalypseAt(Object cwGen, int cx, int cz) throws Throwable {
+        if (isApocalypseAtMethod != null) {
+            return Boolean.TRUE.equals(isApocalypseAtMethod.invoke(cwGen, cx, cz));
+        }
+        if (kindAtMethod != null && enterZoneMethod != null && exitZoneMethod != null) {
+            Object dealt = kindAtMethod.invoke(cwGen, cx, cz);
+            Object prev = enterZoneMethod.invoke(null, dealt);
+            try {
+                return Boolean.TRUE.equals(isApocalypseStyleMethod.invoke(cwGen));
+            } finally {
+                exitZoneMethod.invoke(null, prev);
+            }
+        }
+        return Boolean.TRUE.equals(isApocalypseStyleMethod.invoke(cwGen));
     }
 
     @Nullable

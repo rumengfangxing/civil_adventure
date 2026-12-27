@@ -87,6 +87,7 @@ public class AdventureBlockChangeMixin {
         int cx = pos.getX() >> 4;
         int cz = pos.getZ() >> 4;
         ResourceLocation dim = level.dimension().location();
+        if (civil_adventure.config.AdventureConfig.isDimensionExcluded(dim)) return;
 
         boolean oldIsAdventure = (oldState != null && (
             FactionRegistry.isAnyFactionBlock(oldState) ||

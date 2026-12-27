@@ -1,6 +1,9 @@
 package civil_adventure.config;
 
+import net.minecraft.resources.ResourceLocation;
 import net.minecraftforge.common.ForgeConfigSpec;
+
+import java.util.List;
 
 public class AdventureConfig {
     public static final ForgeConfigSpec.IntValue DETECTION_RADIUS;
@@ -25,7 +28,10 @@ public class AdventureConfig {
     public static final ForgeConfigSpec.IntValue SUPPRESSOR_BUFF_COST;
     public static final ForgeConfigSpec.IntValue SUPPRESSOR_SPREAD_COST;
     public static final ForgeConfigSpec.IntValue SUPPRESSOR_TUNING_TICKS;
-    public static final ForgeConfigSpec.ConfigValue<java.util.List<? extends String>> IGNORED_FACTIONS;
+    public static final ForgeConfigSpec.ConfigValue<List<? extends String>> IGNORED_FACTIONS;
+    public static final ForgeConfigSpec.ConfigValue<List<? extends String>> EXCLUDED_DIMENSIONS;
+    public static final ForgeConfigSpec.ConfigValue<List<? extends String>> DIMENSION_SUPPRESSOR_COST_SCALE;
+    public static final ForgeConfigSpec.ConfigValue<List<? extends String>> DIMENSION_SUPPRESSOR_RADIUS_SCALE;
 
     static {
         ForgeConfigSpec.Builder builder = new ForgeConfigSpec.Builder();
@@ -158,7 +164,24 @@ public class AdventureConfig {
 
         IGNORED_FACTIONS = builder
             .comment("压制方块忽略的派系白名单")
-            .defineListAllowEmpty("ignored_factions", java.util.List.of(), o -> o instanceof String);
+            .defineListAllowEmpty("ignored_factions", List.of(), o -> o instanceof String);
+
+        builder.pop();
+
+        builder.comment("维度级规则（排除扫描、压制器维度消耗与半径倍率）");
+        builder.push("dimensions");
+
+        EXCLUDED_DIMENSIONS = builder
+            .comment("完全排除文礼冒险扫描、聚类、实体打标与攻城/城镇事件的维度 ID 列表（如 [\"fib_dimensions:end_threshold\"]）")
+            .defineListAllowEmpty("excluded_dimensions", List.of(), o -> o instanceof String);
+
+        DIMENSION_SUPPRESSOR_COST_SCALE = builder
+            .comment("按维度缩放压制器耗材倍率，格式 \"dim_id=multiplier\"（范围 0.1~10.0，如 \"fib_dimensions:flesh_wasteland_deep=2.0\"）")
+            .defineListAllowEmpty("suppressor_cost_scale", List.of(), o -> o instanceof String);
+
+        DIMENSION_SUPPRESSOR_RADIUS_SCALE = builder
+            .comment("按维度缩放压制器干扰半径倍率，格式 \"dim_id=multiplier\"（范围 0.1~4.0，如 \"fib_dimensions:flesh_wasteland_deep=0.6\"）")
+            .defineListAllowEmpty("suppressor_radius_scale", List.of(), o -> o instanceof String);
 
         builder.pop();
 
@@ -177,5 +200,47 @@ public class AdventureConfig {
         } catch (NumberFormatException e) {
             return 0xFFF08252;
         }
+    }
+
+    public static boolean isDimensionExcluded(ResourceLocation dim) {
+        if (dim == null || !SPEC.isLoaded()) return false;
+        String target = dim.toString();
+        for (String entry : EXCLUDED_DIMENSIONS.get()) {
+            if (entry != null && target.equalsIgnoreCase(entry.trim())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static double getDimensionSuppressorCostScale(ResourceLocation dim) {
+        return parseDimensionScale(dim, DIMENSION_SUPPRESSOR_COST_SCALE, 0.1, 10.0);
+    }
+
+    public static double getDimensionSuppressorRadiusScale(ResourceLocation dim) {
+        return parseDimensionScale(dim, DIMENSION_SUPPRESSOR_RADIUS_SCALE, 0.1, 4.0);
+    }
+
+    private static double parseDimensionScale(ResourceLocation dim,
+                                              ForgeConfigSpec.ConfigValue<List<? extends String>> listCfg,
+                                              double min, double max) {
+        if (dim == null || !SPEC.isLoaded()) return 1.0;
+        String target = dim.toString();
+        for (String raw : listCfg.get()) {
+            if (raw == null) continue;
+            int eq = raw.indexOf('=');
+            if (eq <= 0 || eq >= raw.length() - 1) continue;
+            String key = raw.substring(0, eq).trim();
+            if (!target.equalsIgnoreCase(key)) continue;
+            try {
+                double val = Double.parseDouble(raw.substring(eq + 1).trim());
+                if (Double.isFinite(val)) {
+                    return Math.max(min, Math.min(max, val));
+                }
+            } catch (NumberFormatException ignored) {
+                return 1.0;
+            }
+        }
+        return 1.0;
     }
 }

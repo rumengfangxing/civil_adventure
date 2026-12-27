@@ -234,6 +234,7 @@ public class AdventureScoreService {
     // ===================================================================
 
     public void markDirty(ResourceLocation dim, int cx, int cz) {
+        if (AdventureConfig.isDimensionExcluded(dim)) return;
         long key = ChunkCoordPacker.pack(cx, cz);
         dirtyChunks.computeIfAbsent(dim, k -> ConcurrentHashMap.newKeySet()).add(key);
         cooldownEnds.putIfAbsent(dim, 1L);
@@ -249,6 +250,7 @@ public class AdventureScoreService {
      */
     public void enqueueChunkLoad(ServerLevel level, int cx, int cz) {
         ResourceLocation dim = level.dimension().location();
+        if (AdventureConfig.isDimensionExcluded(dim)) return;
         long key = ChunkCoordPacker.pack(cx, cz);
         Set<Long> dedup = pendingChunkLoadSet.computeIfAbsent(dim, k -> ConcurrentHashMap.newKeySet());
         if (dedup.add(key)) {
@@ -282,6 +284,7 @@ public class AdventureScoreService {
 
     public void tickCooldown(ServerLevel level, long currentTick) {
         ResourceLocation dim = level.dimension().location();
+        if (AdventureConfig.isDimensionExcluded(dim)) return;
 
         // 阶段零：在安全的主线程 ServerTick 阶段分批消化延迟入队的区块加载事件
         drainPendingChunkLoads(level);
