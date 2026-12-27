@@ -37,6 +37,7 @@ public class WorldTerminalStorage extends SavedData {
     public static final int MAX_PINS_PER_PLAYER = 32;
     public static final int MAX_PIN_TEXT_LENGTH = 48;
     private static final int MAX_TOMBSTONES = 4096;
+    private static final int MAX_CHUNKS_PER_PACKET = 8192;
 
     public record RecordedChunkIntel(
             long chunkKey,
@@ -408,8 +409,8 @@ public class WorldTerminalStorage extends SavedData {
                         removedChunks.remove(chunkKey);
                         changed++;
                     }
-                } else if (prev != null) {
-                    // 玩家重新侦察该区块且服务端确认已肃清/回归荒野，自动核销陈旧色块
+                } else if (prev != null && level.getChunkSource().getChunkNow(cx, cz) != null) {
+                    // 仅当该区块当前已加载且服务端实测无敌对统治时，才核销陈旧色块；未加载区块绝不误删
                     chunks.remove(chunkKey);
                     removedChunks.put(chunkKey, nextRev);
                     changed++;
@@ -610,6 +611,17 @@ public class WorldTerminalStorage extends SavedData {
     public synchronized WorldTerminalSyncPayload buildSyncPayload(
             ServerLevel level, ServerPlayer viewer, BlockPos terminalPos,
             long clientRevision, boolean openScreen) {
+        List<WorldTerminalSyncPayload> pages = buildSyncPayloads(level, viewer, terminalPos, clientRevision, openScreen);
+        return pages.get(0);
+    }
+
+    /**
+     * 分页构建下发给指定玩家的同步包列表（每包上限 8192 区块，防止大存档全量同步超出 1MB 协议上限）。
+     * 首页 fullSync=true 重置本地缓存，后续页 fullSync=false 追加合并，末页携带 openScreen 标记。
+     */
+    public synchronized List<WorldTerminalSyncPayload> buildSyncPayloads(
+            ServerLevel level, ServerPlayer viewer, BlockPos terminalPos,
+            long clientRevision, boolean openScreen) {
         ResourceLocation dim = level.dimension().location();
         UUID viewerUuid = viewer != null ? viewer.getUUID() : null;
 
@@ -622,22 +634,42 @@ public class WorldTerminalStorage extends SavedData {
         }
 
         if (!openScreen && clientRevision == revision && clientRevision >= minIncrementalRevision) {
-            return new WorldTerminalSyncPayload(
+            return List.of(new WorldTerminalSyncPayload(
                     dim, terminalPos, revision, false, false, false,
                     List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), suppressors
-            );
+            ));
         }
 
         boolean fullSync = (clientRevision <= 0L || clientRevision < minIncrementalRevision || clientRevision > revision);
         if (fullSync) {
+            List<RecordedChunkIntel> allChunks = new ArrayList<>(chunks.values());
+            List<RecordedTownIntel> allTowns = new ArrayList<>(towns.values());
             List<TacticalPinView> pinViews = new ArrayList<>(pins.size());
             for (TacticalPin p : pins.values()) pinViews.add(p.toView(viewerUuid));
-            return new WorldTerminalSyncPayload(
-                    dim, terminalPos, revision, openScreen, true, true,
-                    new ArrayList<>(chunks.values()), List.of(),
-                    new ArrayList<>(towns.values()), List.of(),
-                    pinViews, List.of(), suppressors
-            );
+
+            if (allChunks.size() <= MAX_CHUNKS_PER_PACKET) {
+                return List.of(new WorldTerminalSyncPayload(
+                        dim, terminalPos, revision, openScreen, true, true,
+                        allChunks, List.of(), allTowns, List.of(), pinViews, List.of(), suppressors
+                ));
+            }
+
+            List<WorldTerminalSyncPayload> pages = new ArrayList<>();
+            int total = allChunks.size();
+            for (int start = 0; start < total; start += MAX_CHUNKS_PER_PACKET) {
+                int end = Math.min(total, start + MAX_CHUNKS_PER_PACKET);
+                boolean first = (start == 0);
+                boolean last = (end >= total);
+                pages.add(new WorldTerminalSyncPayload(
+                        dim, terminalPos, revision,
+                        last && openScreen, true, first,
+                        new ArrayList<>(allChunks.subList(start, end)), List.of(),
+                        first ? allTowns : List.of(), List.of(),
+                        first ? pinViews : List.of(), List.of(),
+                        suppressors
+                ));
+            }
+            return pages;
         }
 
         // 真正增量下发
@@ -668,9 +700,27 @@ public class WorldTerminalStorage extends SavedData {
             if (e.getValue() > clientRevision) delPins.add(e.getKey());
         }
 
-        return new WorldTerminalSyncPayload(
-                dim, terminalPos, revision, openScreen, true, false,
-                deltaChunks, delChunks, deltaTowns, delTowns, deltaPins, delPins, suppressors
-        );
+        if (deltaChunks.size() <= MAX_CHUNKS_PER_PACKET) {
+            return List.of(new WorldTerminalSyncPayload(
+                    dim, terminalPos, revision, openScreen, true, false,
+                    deltaChunks, delChunks, deltaTowns, delTowns, deltaPins, delPins, suppressors
+            ));
+        }
+        List<WorldTerminalSyncPayload> pages = new ArrayList<>();
+        int total = deltaChunks.size();
+        for (int start = 0; start < total; start += MAX_CHUNKS_PER_PACKET) {
+            int end = Math.min(total, start + MAX_CHUNKS_PER_PACKET);
+            boolean first = (start == 0);
+            boolean last = (end >= total);
+            pages.add(new WorldTerminalSyncPayload(
+                    dim, terminalPos, revision,
+                    last && openScreen, true, false,
+                    new ArrayList<>(deltaChunks.subList(start, end)), first ? delChunks : List.of(),
+                    first ? deltaTowns : List.of(), first ? delTowns : List.of(),
+                    first ? deltaPins : List.of(), first ? delPins : List.of(),
+                    suppressors
+            ));
+        }
+        return pages;
     }
 }

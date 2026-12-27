@@ -58,8 +58,10 @@ public class ZonePolicyMixin {
             }
         }
 
-        // 无显性非文明派系统治的区域（荒野或已肃清结构），绝不作为文礼 ZONE 处理
-        cir.setReturnValue(false);
+        // 仅当该位置存在已被彻底肃清的派系结构时短路为非冒险区；其余荒野/原版结构放行文礼原版区域策略
+        if (CivillisStructureTracker.isStructureCleansed(world, center)) {
+            cir.setReturnValue(false);
+        }
     }
 
     @Inject(

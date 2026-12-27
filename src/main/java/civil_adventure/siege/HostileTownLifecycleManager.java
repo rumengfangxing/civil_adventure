@@ -30,7 +30,28 @@ import java.util.*;
  */
 public final class HostileTownLifecycleManager {
 
+    private static final int MISSING_ENTITY_STRIKE_LIMIT = 3;
+    private static final java.util.concurrent.ConcurrentHashMap<UUID, Integer> MISSING_ENTITY_STRIKES =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
     private HostileTownLifecycleManager() {}
+
+    public static void clearRuntimeState() {
+        MISSING_ENTITY_STRIKES.clear();
+    }
+
+    private static boolean areNeighborhoodEntitiesLoaded(ServerLevel level, BlockPos refPos) {
+        int baseCx = refPos.getX() >> 4;
+        int baseCz = refPos.getZ() >> 4;
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dz = -1; dz <= 1; dz++) {
+                if (!level.areEntitiesLoaded(net.minecraft.world.level.ChunkPos.asLong(baseCx + dx, baseCz + dz))) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
 
     // ===================================================================
     //  三大确立途径
@@ -311,6 +332,7 @@ public final class HostileTownLifecycleManager {
                     }
                 }
                 if (hit != null) {
+                    MISSING_ENTITY_STRIKES.remove(deadId);
                     List<TownAnchor> remaining = new ArrayList<>(town.anchors());
                     remaining.remove(hit);
                     handleAnchorLoss(level, storage, town, hit, deathPos, remaining);
@@ -367,18 +389,24 @@ public final class HostileTownLifecycleManager {
                     }
                 } else if (a.type() == TownAnchor.AnchorType.ENTITY && a.entityUuid() != null) {
                     BlockPos refPos = a.blockPos() != null ? a.blockPos() : town.epicenter();
-                    long chunkKey = net.minecraft.world.level.ChunkPos.asLong(refPos);
-                    if (level.areEntitiesLoaded(chunkKey)) {
-                        Entity e = level.getEntity(a.entityUuid());
-                        if (e == null) {
-                            // 仅当未追踪到且不在附近已加载区块时才视为丢失；否则交由 LivingDeathEvent 精准结算
+                    Entity e = level.getEntity(a.entityUuid());
+                    if (e != null) {
+                        MISSING_ENTITY_STRIKES.remove(a.entityUuid());
+                        if (!e.isAlive()) {
                             alive = false;
-                        } else if (!e.isAlive()) {
-                            alive = false;
-                        } else if (e.blockPosition().distSqr(refPos) > 256.0) {
+                        } else if (e.blockPosition().distSqr(refPos) > 64.0) {
                             nextAnchor = TownAnchor.entity(e.getUUID(), e.blockPosition(), a.label());
                             anchorPosUpdated = true;
                         }
+                    } else if (areNeighborhoodEntitiesLoaded(level, refPos)) {
+                        // 仅当 3x3 邻域实体全部已加载且连续多次巡检仍找不到该实体时，才判定丢失，防止跨区块漫游误杀
+                        int strikes = MISSING_ENTITY_STRIKES.merge(a.entityUuid(), 1, Integer::sum);
+                        if (strikes >= MISSING_ENTITY_STRIKE_LIMIT) {
+                            MISSING_ENTITY_STRIKES.remove(a.entityUuid());
+                            alive = false;
+                        }
+                    } else {
+                        MISSING_ENTITY_STRIKES.remove(a.entityUuid());
                     }
                 }
                 if (alive) {

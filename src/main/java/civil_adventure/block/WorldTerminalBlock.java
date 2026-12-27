@@ -36,8 +36,9 @@ public class WorldTerminalBlock extends Block implements EntityBlock {
 
         if (level instanceof ServerLevel serverLevel && player instanceof ServerPlayer serverPlayer) {
             WorldTerminalStorage storage = WorldTerminalStorage.get(serverLevel);
-            WorldTerminalSyncPayload pkt = storage.buildSyncPayload(serverLevel, serverPlayer, pos, 0L, true);
-            CivilAdventureMod.CHANNEL.send(PacketDistributor.PLAYER.with(() -> serverPlayer), pkt);
+            for (WorldTerminalSyncPayload pkt : storage.buildSyncPayloads(serverLevel, serverPlayer, pos, 0L, true)) {
+                CivilAdventureMod.CHANNEL.send(PacketDistributor.PLAYER.with(() -> serverPlayer), pkt);
+            }
         }
         return InteractionResult.SUCCESS;
     }

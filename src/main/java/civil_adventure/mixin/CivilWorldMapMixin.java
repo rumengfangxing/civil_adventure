@@ -24,7 +24,10 @@ public class CivilWorldMapMixin {
         if (dimKey == null) return;
         int extraHash = ClientClusterCache.getRegionHighlightHash(dimKey.location(), rx, rz);
         if (extraHash != 0) {
-            cir.setReturnValue(cir.getReturnValue() * 31 + extraHash);
+            Integer base = cir.getReturnValue();
+            if (base != null) {
+                cir.setReturnValue(base * 31 + extraHash);
+            }
         }
     }
 

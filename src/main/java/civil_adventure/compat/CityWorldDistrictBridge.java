@@ -53,7 +53,18 @@ public final class CityWorldDistrictBridge {
     private CityWorldDistrictBridge() {}
 
     public static long districtRootKey(int gx, int gz) {
-        return (((long) (gx ^ 0x43570000)) << 32) | ((gz ^ 0x43570000) & 0xFFFFFFFFL);
+        long z = ChunkCoordPacker.pack(gx, gz) ^ 0x4357444953545249L;
+        z = (z ^ (z >>> 30)) * 0xBF58476D1CE4E5B9L;
+        z = (z ^ (z >>> 27)) * 0x94D049BB133111EBL;
+        z = z ^ (z >>> 31);
+        return (z & 0x3FFFFFFFFFFFFFFFL) | 0xC000000000000000L; // 域标签 11：CityWorld 街区
+    }
+
+    public static void clearDimension(ResourceLocation dim) {
+        if (dim == null) return;
+        DISTRICTS.remove(dim);
+        PENDING_PROBES.remove(dim);
+        PENDING_PROBE_KEYS.remove(dim);
     }
 
     public static void clearInMemory() {

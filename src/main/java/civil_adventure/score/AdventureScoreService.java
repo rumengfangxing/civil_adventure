@@ -919,5 +919,15 @@ public class AdventureScoreService {
         ResourceLocation dim = level.dimension().location();
         pendingChunkLoads.remove(dim);
         pendingChunkLoadSet.remove(dim);
+        chunkScores.remove(dim);
+        chunkSuppression.remove(dim);
+        clusterManagers.remove(dim);
+        var nm = nodeManagers.remove(dim);
+        if (nm != null) nm.clear();
+        dirtyChunks.remove(dim);
+        cooldownEnds.remove(dim);
+        activeSuppressorBubbles.remove(dim);
+        activeDecayWaves.removeIf(w -> dim.equals(w.dim));
+        civil_adventure.compat.CityWorldDistrictBridge.clearDimension(dim);
     }
 }

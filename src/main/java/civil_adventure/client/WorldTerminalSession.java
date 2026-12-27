@@ -27,7 +27,7 @@ public final class WorldTerminalSession {
     public static final int TAB_PINS = 1;
     public static final int TAB_SUPPRESSORS = 2;
 
-    private static final int SCOUTED_UPLOAD_BATCH = 1024;
+    private static final int SCOUTED_UPLOAD_BATCH = 2048;
 
     private static volatile boolean active = false;
     private static volatile boolean preserveNextClose = false;

@@ -114,35 +114,14 @@ public class EntityFactionTagManager {
         Set<String> tags = entity.getTags();
         if (tags.isEmpty()) return;
 
+        Set<String> managed = FactionRegistry.getAllManagedTags();
+        if (managed.isEmpty()) return;
+
         List<String> toRemove = null;
-        for (FactionDefinition faction : FactionRegistry.getAllFactions()) {
-            String isTag = faction.isTag();
-            if (isTag != null && !isTag.isEmpty() && !isTag.equals(keepTag) && tags.contains(isTag)) {
+        for (String tag : tags) {
+            if (!tag.equals(keepTag) && managed.contains(tag)) {
                 if (toRemove == null) toRemove = new ArrayList<>(2);
-                toRemove.add(isTag);
-            }
-            String notTag = faction.notTag();
-            if (notTag != null && !notTag.isEmpty() && !notTag.equals(keepTag) && tags.contains(notTag)) {
-                if (toRemove == null) toRemove = new ArrayList<>(2);
-                toRemove.add(notTag);
-            }
-            for (EntityBuffRule rule : faction.entityBuffRules()) {
-                for (String gt : rule.grantTags()) {
-                    if (gt != null && !gt.isEmpty() && !gt.equals(keepTag) && tags.contains(gt)) {
-                        if (toRemove == null) toRemove = new ArrayList<>(2);
-                        toRemove.add(gt);
-                    }
-                }
-            }
-            for (TownDirectionDef dir : faction.townDirections()) {
-                for (TownBuffEntry buff : dir.buffs()) {
-                    for (String gt : buff.grantTags()) {
-                        if (gt != null && !gt.isEmpty() && !gt.equals(keepTag) && tags.contains(gt)) {
-                            if (toRemove == null) toRemove = new ArrayList<>(2);
-                            toRemove.add(gt);
-                        }
-                    }
-                }
+                toRemove.add(tag);
             }
         }
 
@@ -359,7 +338,7 @@ public class EntityFactionTagManager {
                 AttributeInstance inst = entity.getAttribute(attribute);
                 if (inst == null) continue;
 
-                UUID modId = UUID.nameUUIDFromBytes((ns + ":" + key).getBytes());
+                UUID modId = UUID.nameUUIDFromBytes((ns + ":" + key).getBytes(java.nio.charset.StandardCharsets.UTF_8));
                 inst.removeModifier(modId);
                 if (attrDef.modifier() != 0.0) {
                     inst.addTransientModifier(new AttributeModifier(
@@ -398,7 +377,7 @@ public class EntityFactionTagManager {
             if (attribute == null) return;
             AttributeInstance inst = entity.getAttribute(attribute);
             if (inst == null) return;
-            UUID modId = UUID.nameUUIDFromBytes((ns + ":" + key).getBytes());
+            UUID modId = UUID.nameUUIDFromBytes((ns + ":" + key).getBytes(java.nio.charset.StandardCharsets.UTF_8));
             inst.removeModifier(modId);
         } catch (Exception ignored) {}
     }

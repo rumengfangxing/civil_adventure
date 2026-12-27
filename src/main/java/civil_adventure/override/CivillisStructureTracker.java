@@ -47,6 +47,27 @@ public final class CivillisStructureTracker {
 
     private CivillisStructureTracker() {}
 
+    private static long mix64(long z) {
+        z = (z ^ (z >>> 30)) * 0xBF58476D1CE4E5B9L;
+        z = (z ^ (z >>> 27)) * 0x94D049BB133111EBL;
+        return z ^ (z >>> 31);
+    }
+
+    /** 域标签 01：自然结构主键（绑定 structureId + startChunkPos，避免同起始区块多结构与负坐标碰撞） */
+    public static long naturalRootKey(ResourceLocation structureId, int startCx, int startCz) {
+        long h = ChunkCoordPacker.pack(startCx, startCz);
+        if (structureId != null) {
+            h ^= mix64(((long) structureId.toString().hashCode()) * 0x9E3779B97F4A7C15L);
+        }
+        return (mix64(h) & 0x3FFFFFFFFFFFFFFFL) | 0x4000000000000000L;
+    }
+
+    /** 域标签 10：自定义领地主键（与自然结构/CityWorld 严格隔离） */
+    public static long customRootKey(UUID id) {
+        long h = mix64(id.getMostSignificantBits()) ^ mix64(id.getLeastSignificantBits() ^ 0xBF58476D1CE4E5B9L);
+        return (h & 0x3FFFFFFFFFFFFFFFL) | 0x8000000000000000L;
+    }
+
     /**
      * 判断结构所属的派系。
      * 遵循派系显式分配原则：仅匹配派系定义中声明的 structureIds 或 structureTags。
@@ -138,14 +159,15 @@ public final class CivillisStructureTracker {
                 FactionDefinition faction = getFactionForStructure(level, start.getStructure());
                 if (faction == null) continue;
 
-                long rootKey = ChunkCoordPacker.pack(start.getChunkPos().x, start.getChunkPos().z);
+                ResourceLocation structureId = level.registryAccess().registryOrThrow(Registries.STRUCTURE).getKey(start.getStructure());
+                long legacyKey = ChunkCoordPacker.pack(start.getChunkPos().x, start.getChunkPos().z);
+                long rootKey = naturalRootKey(structureId, start.getChunkPos().x, start.getChunkPos().z);
 
-                // 检查是否已被持久化肃清
-                if (CleansedStructureStorage.get(level).isCleansed(rootKey)) {
+                // 检查是否已被持久化肃清（兼容旧存档 legacyKey）
+                CleansedStructureStorage cleansedStorage = CleansedStructureStorage.get(level);
+                if (cleansedStorage.isCleansed(rootKey) || cleansedStorage.isCleansed(legacyKey)) {
                     continue;
                 }
-
-                ResourceLocation structureId = level.registryAccess().registryOrThrow(Registries.STRUCTURE).getKey(start.getStructure());
                 double defaultBase = faction.getStructureBaseScore(structureId);
                 double remaining = getRemainingScore(level, rootKey, defaultBase);
                 if (remaining > 0.0) {
@@ -172,8 +194,8 @@ public final class CivillisStructureTracker {
                 }
                 if (fac == null) continue;
 
-                // 使用 UUID 高低位异或并置最高符号位构造唯一 rootKey，防止与 ChunkCoordPacker 冲突，并支持同区块多自定义建筑
-                long customRootKey = (rec.id().getMostSignificantBits() ^ rec.id().getLeastSignificantBits()) | Long.MIN_VALUE;
+                // 使用域标签 10 的 62 位哈希构造唯一 rootKey，与自然结构/负坐标严格隔离
+                long customRootKey = customRootKey(rec.id());
                 if (CleansedStructureStorage.get(level).isCleansed(customRootKey)) {
                     continue;
                 }
@@ -304,8 +326,10 @@ public final class CivillisStructureTracker {
             FactionDefinition faction = getFactionForStructure(level, start.getStructure());
             if (faction == null) continue;
 
-            long rootKey = ChunkCoordPacker.pack(start.getChunkPos().x, start.getChunkPos().z);
-            if (storage.isCleansed(rootKey)) {
+            ResourceLocation structureId = level.registryAccess().registryOrThrow(Registries.STRUCTURE).getKey(start.getStructure());
+            long legacyKey = ChunkCoordPacker.pack(start.getChunkPos().x, start.getChunkPos().z);
+            long rootKey = naturalRootKey(structureId, start.getChunkPos().x, start.getChunkPos().z);
+            if (storage.isCleansed(rootKey) || storage.isCleansed(legacyKey)) {
                 return true;
             }
         }

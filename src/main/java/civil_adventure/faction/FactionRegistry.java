@@ -85,6 +85,32 @@ public final class FactionRegistry {
     private static volatile List<FactionDefinition> INDEX_TO_FACTION = List.of();
     private static final Map<ResourceLocation, FactionDefinition> ID_TO_FACTION = new ConcurrentHashMap<>();
     private static volatile boolean anyCustomBlocksRegistered = false;
+    private static volatile Set<String> ALL_MANAGED_TAGS = Set.of();
+
+    public static Set<String> getAllManagedTags() {
+        return ALL_MANAGED_TAGS;
+    }
+
+    private static void rebuildManagedTagsCache(Collection<FactionDefinition> factions) {
+        Set<String> tags = new HashSet<>();
+        for (FactionDefinition f : factions) {
+            if (f.isTag() != null && !f.isTag().isEmpty()) tags.add(f.isTag());
+            if (f.notTag() != null && !f.notTag().isEmpty()) tags.add(f.notTag());
+            for (EntityBuffRule rule : f.entityBuffRules()) {
+                for (String gt : rule.grantTags()) {
+                    if (gt != null && !gt.isEmpty()) tags.add(gt);
+                }
+            }
+            for (TownDirectionDef dir : f.townDirections()) {
+                for (TownBuffEntry buff : dir.buffs()) {
+                    for (String gt : buff.grantTags()) {
+                        if (gt != null && !gt.isEmpty()) tags.add(gt);
+                    }
+                }
+            }
+        }
+        ALL_MANAGED_TAGS = Collections.unmodifiableSet(tags);
+    }
 
     static {
         registerDefaultFactions();
@@ -98,6 +124,7 @@ public final class FactionRegistry {
         ID_TO_FACTION.put(DEFAULT_ADVENTURE.id(), DEFAULT_ADVENTURE);
         INDEX_TO_FACTION = List.of(DEFAULT_CIVILIZATION, DEFAULT_ADVENTURE);
         anyCustomBlocksRegistered = false;
+        rebuildManagedTagsCache(INDEX_TO_FACTION);
     }
 
     public static synchronized void reload(ResourceManager manager) {
@@ -308,6 +335,7 @@ public final class FactionRegistry {
         }
 
         INDEX_TO_FACTION = List.copyOf(nextList);
+        rebuildManagedTagsCache(INDEX_TO_FACTION);
         CivilAdventureMod.LOGGER.info("[civil_adventure][Step 1/FactionLoad] 派系加载完成，共注册 {} 个生态对抗派系 (自定义方块快筛活跃: {})",
                 INDEX_TO_FACTION.size(), anyCustomBlocksRegistered);
     }

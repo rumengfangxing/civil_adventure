@@ -232,12 +232,14 @@ public class CivilAdventureMod {
                                         ? ("§a[世界终端] 服务端核验并更新 " + count + " 条权威情报（Rev #" + storage.getRevision() + "）")
                                         : ("§7[世界终端] 侦察范围内无新增或变动情报（Rev #" + storage.getRevision() + "）")
                         ), true);
-                        CHANNEL.send(PacketDistributor.PLAYER.with(() -> sender),
-                                storage.buildSyncPayload(serverLevel, sender, pkt.terminalPos(), pkt.clientRevision(), false));
+                        for (var sp : storage.buildSyncPayloads(serverLevel, sender, pkt.terminalPos(), pkt.clientRevision(), false)) {
+                            CHANNEL.send(PacketDistributor.PLAYER.with(() -> sender), sp);
+                        }
                     } else if (pkt.action() == WorldTerminalActionPayload.ACTION_PULL) {
                         boolean changed = storage.getRevision() != pkt.clientRevision();
-                        CHANNEL.send(PacketDistributor.PLAYER.with(() -> sender),
-                                storage.buildSyncPayload(serverLevel, sender, pkt.terminalPos(), pkt.clientRevision(), false));
+                        for (var sp : storage.buildSyncPayloads(serverLevel, sender, pkt.terminalPos(), pkt.clientRevision(), false)) {
+                            CHANNEL.send(PacketDistributor.PLAYER.with(() -> sender), sp);
+                        }
                         sender.displayClientMessage(Component.literal(
                                 changed
                                         ? ("§b[世界终端] 已增量同步最新共享情报（Rev #" + storage.getRevision() + "）")
@@ -245,34 +247,39 @@ public class CivilAdventureMod {
                         ), true);
                     } else if (pkt.action() == WorldTerminalActionPayload.ACTION_CLEAR && sender.hasPermissions(2)) {
                         storage.clearAll();
-                        CHANNEL.send(PacketDistributor.PLAYER.with(() -> sender),
-                                storage.buildSyncPayload(serverLevel, sender, pkt.terminalPos(), 0L, false));
+                        for (var sp : storage.buildSyncPayloads(serverLevel, sender, pkt.terminalPos(), 0L, false)) {
+                            CHANNEL.send(PacketDistributor.PLAYER.with(() -> sender), sp);
+                        }
                         sender.displayClientMessage(Component.literal("§e[世界终端] 已清空本维度持久化情报库"), true);
                     } else if (pkt.action() == WorldTerminalActionPayload.ACTION_ADD_OR_EDIT_PIN) {
                         var pin = storage.addOrEditPin(serverLevel, sender, pkt.targetId(),
                                 pkt.targetX(), pkt.targetY(), pkt.targetZ(), pkt.iconId(), pkt.text());
                         if (pin != null) {
-                            CHANNEL.send(PacketDistributor.PLAYER.with(() -> sender),
-                                    storage.buildSyncPayload(serverLevel, sender, pkt.terminalPos(), pkt.clientRevision(), false));
+                            for (var sp : storage.buildSyncPayloads(serverLevel, sender, pkt.terminalPos(), pkt.clientRevision(), false)) {
+                                CHANNEL.send(PacketDistributor.PLAYER.with(() -> sender), sp);
+                            }
                             sender.displayClientMessage(Component.literal("§a[世界终端] 战术标注已保存"), true);
                         } else {
                             sender.displayClientMessage(Component.literal("§c[世界终端] 标注保存失败（已达单人上限或无权编辑）"), true);
                         }
                     } else if (pkt.action() == WorldTerminalActionPayload.ACTION_DELETE_PIN) {
                         if (storage.deletePin(sender, pkt.targetId())) {
-                            CHANNEL.send(PacketDistributor.PLAYER.with(() -> sender),
-                                    storage.buildSyncPayload(serverLevel, sender, pkt.terminalPos(), pkt.clientRevision(), false));
+                            for (var sp : storage.buildSyncPayloads(serverLevel, sender, pkt.terminalPos(), pkt.clientRevision(), false)) {
+                                CHANNEL.send(PacketDistributor.PLAYER.with(() -> sender), sp);
+                            }
                             sender.displayClientMessage(Component.literal("§e[世界终端] 已删除战术标注"), true);
                         }
                     } else if (pkt.action() == WorldTerminalActionPayload.ACTION_TOGGLE_REACTION) {
                         if (storage.toggleReaction(sender, pkt.targetId(), pkt.iconId())) {
-                            CHANNEL.send(PacketDistributor.PLAYER.with(() -> sender),
-                                    storage.buildSyncPayload(serverLevel, sender, pkt.terminalPos(), pkt.clientRevision(), false));
+                            for (var sp : storage.buildSyncPayloads(serverLevel, sender, pkt.terminalPos(), pkt.clientRevision(), false)) {
+                                CHANNEL.send(PacketDistributor.PLAYER.with(() -> sender), sp);
+                            }
                         }
                     } else if (pkt.action() == WorldTerminalActionPayload.ACTION_DISMISS_STALE_TOWN) {
                         if (storage.dismissStaleTown(serverLevel, pkt.targetId())) {
-                            CHANNEL.send(PacketDistributor.PLAYER.with(() -> sender),
-                                    storage.buildSyncPayload(serverLevel, sender, pkt.terminalPos(), pkt.clientRevision(), false));
+                            for (var sp : storage.buildSyncPayloads(serverLevel, sender, pkt.terminalPos(), pkt.clientRevision(), false)) {
+                                CHANNEL.send(PacketDistributor.PLAYER.with(() -> sender), sp);
+                            }
                             sender.displayClientMessage(Component.literal("§a[世界终端] 已核销已坍塌的陈旧据点记录"), true);
                         } else {
                             sender.displayClientMessage(Component.literal("§c[世界终端] 该据点在服务端仍处于活跃状态，无法核销"), true);
@@ -340,6 +347,7 @@ public class CivilAdventureMod {
         DominanceBroadcastHandler.clearAll();
         SuppressorRegistry.clearAll();
         TownEventManager.clearCooldowns();
+        HostileTownLifecycleManager.clearRuntimeState();
         LOGGER.info("[civil_adventure][Step 2/WorldInit] 敌对城镇、双层增幅、战术压制器与世界终端引擎初始化完成");
 
         for (ServerLevel level : server.getAllLevels()) {
@@ -357,6 +365,7 @@ public class CivilAdventureMod {
         DominanceBroadcastHandler.clearAll();
         SuppressorRegistry.clearAll();
         TownEventManager.clearCooldowns();
+        HostileTownLifecycleManager.clearRuntimeState();
     }
 
     private void onServerTick(TickEvent.ServerTickEvent event) {
@@ -449,9 +458,8 @@ public class CivilAdventureMod {
             for (int dz = -radius; dz <= radius; dz++) {
                 int cx = centerCx + dx;
                 int cz = centerCz + dz;
-                var chunk = level.getChunkSource().getChunkNow(cx, cz);
-                if (chunk != null) {
-                    scoreService.onChunkLoaded(level, chunk, cx, cz);
+                if (level.getChunkSource().getChunkNow(cx, cz) != null) {
+                    scoreService.enqueueChunkLoad(level, cx, cz);
                 }
             }
         }
