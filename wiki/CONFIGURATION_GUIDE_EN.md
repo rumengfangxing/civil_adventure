@@ -1,6 +1,6 @@
 # Civil Adventure — In-Depth Configuration Guide (English)
 
-> **Target Version**: `civil_adventure 1.4.0+`  
+> **Target Version**: `civil_adventure 1.5.0alpha+`  
 > **Audience**: Modpack Creators, Server Administrators, Datapack & KubeJS Developers  
 > **中文版本 (Chinese Version)**: [CONFIGURATION_GUIDE_ZH.md](./CONFIGURATION_GUIDE_ZH.md)
 
@@ -36,16 +36,20 @@ File path: `config/civil_adventure-common.toml`
 
 ---
 
-### 1.3 `[suppressor]` — Outpost Suppression Core Mechanics
-Controls the behavior of the `civil_adventure:adventure_suppressor` block, including its wavefront radius and pulse deduction:
+### 1.3 `[suppressor]` — Tactical Adventure Suppressor
+Controls `civil_adventure:adventure_suppressor`. Starting in `1.5.0alpha`, it uses a **one-time consumable cost per selected effect + tuning startup** model (once active, it sustains interference continuously without time-based fuel drain):
 
 | Key | Type | Default | Range | Description |
 | :--- | :---: | :---: | :---: | :--- |
-| `percent` | Double | `0.01` | `0.0 ~ 1.0` | Percentage of score deducted per pulse (`0.01` = $1\%$). Applies to both structure base scores and raw faction block scores. |
-| `fixed` | Double | `3.0` | `0.0 ~ 1000.0` | Base flat score deducted per pulse. The epicenter chunk ($dist = 0$) receives a $3.0\times$ focal multiplier (deducting $9.0$ pts/pulse), which smoothly tapers off to $1.0\times$ at the outer edge. |
-| `interval_ticks` | Integer | `100` | `10 ~ 12000` | Action pulse interval in game ticks ($20\text{ ticks} = 1\text{ second}$, default $100\text{ ticks} = 5\text{ seconds}$). |
-| `radius_chunks` | Integer | `4` | `1 ~ 32` | Maximum Euclidean suppression radius in chunks. Default `4` covers a circular sanctuary of $\approx 64$ blocks radius. The wavefront expands outward at 1 chunk per 20 seconds, taking 70–90 seconds to fully deploy. |
-| `ignored_factions` | String List | `[]` | - | Whitelist of faction IDs exempt from suppression. Ignored factions (e.g. friendly nature spirits) will never lose threat score to suppressors. Example: `["my_mod:friendly_nature"]`. |
+| `percent` | Double | `0.01` | `0.0 ~ 1.0` | Legacy compatibility: percentage score deduction per pulse. |
+| `fixed` | Double | `3.0` | `0.0 ~ 1000.0` | Legacy compatibility: flat score deduction per pulse. |
+| `interval_ticks` | Integer | `60` | `10 ~ 12000` | Suppressor detection & interference heartbeat interval in ticks (`60` = 3 seconds). |
+| `radius_chunks` | Integer | `6` | `1 ~ 32` | Detection & tactical interference radius in chunks (`6` ≈ 96 blocks), rendered as range rings on Xaero's World Map. |
+| `cost_item` | String | `"minecraft:amethyst_shard"` | Item ID | Default consumable item charged once per selected buff suppression / spread blocking toggle. |
+| `buff_cost_count` | Integer | `2` | `0 ~ 64` | Default consumable cost per selected hostile town buff to suppress. |
+| `spread_block_cost_count` | Integer | `4` | `0 ~ 64` | Default consumable cost to enable spread blocking. |
+| `tuning_ticks` | Integer | `200` | `10 ~ 2400` | Tuning startup duration in ticks (default 10 seconds). Once finished, stays active with no ongoing time-based cost. |
+| `ignored_factions` | String List | `[]` | - | Whitelist of faction IDs exempt from suppression. Example: `["my_mod:friendly_nature"]`. |
 
 ---
 
@@ -64,8 +68,8 @@ Seamless integration with Xaero's World Map and OpenGL CoreShader dynamic fog:
 | Key | Type | Default | Range | Description |
 | :--- | :---: | :---: | :---: | :--- |
 | `color` | String | `"F08252"` | Hex RGB | Default Illager adventure zone fill color on minimaps (Warm Coral Orange). Custom datapack factions override this using their declared `color`. |
-| `alpha` | Integer | `255` | `0 ~ 255` | Opacity of unscouted minimap fog-of-war tiles. `255` produces solid black to obscure terrain and create immersive tactical fog. |
-| `map_overlay_opacity` | Double | `1.0` | `0.0 ~ 1.0` | Fullscreen tactical map CoreShader mask opacity. `1.0` represents a fully opaque mask, occluding underlying terrain. |
+| `alpha` | Integer | `115` | `0 ~ 255` | Opacity of adventure zone minimap tiles (default `115`, soft translucent). |
+| `map_overlay_opacity` | Double | `0.45` | `0.0 ~ 1.0` | Tactical world map overlay opacity (default `0.45`, translucent to keep terrain readable). |
 
 ---
 
@@ -75,7 +79,7 @@ Seamless integration with Xaero's World Map and OpenGL CoreShader dynamic fog:
 | `interval_ticks` | Integer | `100` | `20 ~ 12000` | Frequency of entity geopolitical buff scans in ticks (throttled in 10-tick micro-steps). |
 | `buff_timeout_ticks` | Integer | `200` | `20 ~ 12000` | Debounce hysteresis lease (ticks). When a mob leaves its home territory, its transient stat modifiers and tags persist for this duration before safe detachment. |
 | `recalc_cooldown_ticks` | Integer | `5` | `1 ~ 100` | Debounce cooldown delay for block dirty-marking. Under high-frequency explosions or vein mining, cluster recalculation runs only once after this delay. |
-| `hud.enabled` | Boolean | `true` | `true/false` | Displays a dynamic center-screen warning banner when crossing geopolitical boundaries (e.g. entering Fungal Hive territory from the Wild). |
+| `hud.enabled` | Boolean | `true` | `true/false` | Enables quiet top HUD notifications for hostile town establishment/conquest and transitions (chat spam & loud alert sounds removed; 5s login grace & 10s player cooldown). |
 
 ---
 

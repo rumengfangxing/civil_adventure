@@ -1,5 +1,37 @@
 # Changelog
 
+## 1.5.0alpha — 2026-12-27 核心架构瘦身、世界战术终端与压制核心重构
+
+本轮主题：**架构精简 + 世界战术情报终端 + 战术压制核心重构 + 16 像素战术图钉 + 非阻塞性能加固**。
+
+### ✨ 新增功能
+
+#### 1. 世界战术情报终端 (`civil_adventure:world_terminal`)
+- 新增服务端权威持久化的共享情报终端方块与存储（`WorldTerminalStorage`），支持团队共享已探明区块与敌对城镇情报。
+- 新增 **Xaero 大地图终端模式**（`WorldTerminalMapOverlay` / `WorldTerminalSession`）：在大地图直接切换浏览共享情报层与压制干扰范围圈。
+- 新增 **32KB 安全分片增量同步**（`WorldTerminalActionPayload` / `WorldTerminalSyncPayload`），规避大世界封包超限。
+- 新增 **16 种像素风格战术图钉图标**（`TacticalPinIcons`）与图钉编辑界面（`TacticalPinEditorScreen`）。
+
+#### 2. 战术压制核心重构 (`civil_adventure:adventure_suppressor`)
+- 由“持续燃煤耗材”重构为**按效果一次性消耗 + 调谐启动**机制：默认消耗 `minecraft:amethyst_shard`（每条镇压增幅 `2` 个，封锁蔓延 `4` 个），调谐启动时长 `200` tick（10 秒）后持续维持干扰场。
+- 新增专属配置界面（`SuppressorScreen`），自动侦测 `6` 区块（96 格）内的敌对城镇增幅条目并支持自定义勾选镇压目标与封锁蔓延。
+- 在 Xaero 大地图上实时绘制活跃压制核心的干扰范围圈。
+
+#### 3. 敌对城镇体系与创造模式物品栏
+- 独立解耦的敌对城镇生命周期、锚点规格、方向定义、增幅条目与分值触发器；自然结构默认不再自动确立敌对城镇，避免野外刷出过量城镇。
+- 新增专属创造模式物品栏标签页 `civil_adventure_tab`。
+
+### 🔧 优化与修复
+
+- **性能加固 (`1b6cdeb`)**：将 `onChunkLoad` 扫描延迟至 `ServerTick` 分帧处理，结构查询改为非阻塞，消除跑图与进服主线程卡顿。
+- **审计修复 (`253aed2`, `fa0f039`)**：修复压制器复制漏洞、锚点安全性、32KB 分片同步、Layer-1 合并、`WorldTerminal` 与 `ZonePolicyMixin` 边界问题。
+- **扫描链修复 (`SCAN-01`)**：`AdventureBlockLoader` 正式接入 `AdventureScanner.scanChunkFactions`，修复 `adventure_blocks/*.json` 不计入区块分的断链问题。
+- **CityWorld 桥接加固 (`CW-01`)**：4×4 街区探针支持区块卸载自动回收，并使用 `ConcurrentHashMap` 原子操作消除跨线程竞态。
+- **大地图 UI 与通知优化**：移除巨型 `DANGER!` 弹窗，改为战术四角括号、菱形图钉与悬停信息卡；移除刷屏聊天广播与吵闹提示音，新增进服 5 秒静默保护期与单玩家 10 秒 HUD 冷却；小地图/大地图默认改为柔和半透明（`alpha = 115`，`map_overlay_opacity = 0.45`）。
+- **核心瘦身**：将旧版市政方碑（`TownHall*`）、自由联邦（`federation/*`）、远方旅客（`Traveler*`）与冰封活城（`CityWorldCityStorage`）共 47 个文件完整剥离并归档至独立分支 `archive/v1.4.0-frozen-modules` 与外部目录。
+
+---
+
 ## 1.4.0 — 2026-11-15 架构重构与压制特化终审正式版
 
 本轮主题：**全域宏观领地聚类 + 战争迷雾与 CoreShader 战术雷达 + 突击前哨波前扩散 + 形态学抗裂隙闭运算**。
